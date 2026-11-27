@@ -1,0 +1,685 @@
+"""Durable autonomous production workflow.
+
+The Supreme Director is implemented as a persistent stage graph. Every stage is
+independently restartable, stores its own output and never repeats a completed
+expensive operation. Progress survives process restarts because state lives in
+the database, not in memory.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import time
+from dataclasses import dataclass
+from typing import Any
+
+from sqlalchemy import delete, func, select
+from sqlalchemy.orm import Session
+
+from ..config import settings
+from ..database import SessionLocal
+from ..models import (
+    AgentRun,
+    Asset,
+    Character,
+    Notification,
+    ProductionJob,
+    Project,
+    ProjectVersion,
+    Scene,
+    Script,
+    Shot,
+    Storyboard,
+    Timeline,
+    WorkflowStep,
+)
+from ..policy import can_retry, classify_provider_error
+from ..providers import ProviderError, ProviderRouter
+from ..providers import offline
+from ..providers.base import extract_json
+from ..services import LocalStorage, iso, notify, utcnow
+from .prompts import build_prompt
+
+logger = logging.getLogger("uzvision.director")
+
+STAGES: list[tuple[str, str]] = [
+    ("BRIEF_ANALYSIS", "supreme_director"),
+    ("SCRIPT_GENERATION", "script_writer"),
+    ("STORYBOARD_GENERATION", "storyboard"),
+    ("CHARACTER_DESIGN", "character"),
+    ("SHOT_PLANNING", "camera"),
+    ("IMAGE_GENERATION", "image_generation"),
+    ("VIDEO_GENERATION", "video_generation"),
+    ("AUDIO_GENERATION", "audio"),
+    ("VIDEO_EDITING", "editor"),
+    ("QUALITY_CONTROL", "quality_control"),
+    ("FINAL_EXPORT", "editor"),
+]
+
+STAGE_LABELS = {
+    "BRIEF_ANALYSIS": "Kreativ brif",
+    "SCRIPT_GENERATION": "Ssenariy",
+    "STORYBOARD_GENERATION": "Storyboard",
+    "CHARACTER_DESIGN": "Personajlar",
+    "SHOT_PLANNING": "Kadr rejasi",
+    "IMAGE_GENERATION": "Rasm generatsiyasi",
+    "VIDEO_GENERATION": "Video generatsiyasi",
+    "AUDIO_GENERATION": "Audio",
+    "VIDEO_EDITING": "Montaj",
+    "QUALITY_CONTROL": "Sifat nazorati",
+    "FINAL_EXPORT": "Yakuniy eksport",
+}
+
+ACTIVE_STATUSES = {"queued", "running"}
+TERMINAL_STATUSES = {"completed", "failed", "cancelled"}
+AI_STAGES = {"BRIEF_ANALYSIS", "SCRIPT_GENERATION", "STORYBOARD_GENERATION", "CHARACTER_DESIGN"}
+
+_tasks: dict[str, asyncio.Task] = {}
+
+
+class ActiveJobError(RuntimeError):
+    pass
+
+
+class BlockedStage(Exception):
+    def __init__(self, reason: str, status: str = "waiting_for_free_quota") -> None:
+        super().__init__(reason)
+        self.reason = reason
+        self.status = status
+
+
+@dataclass
+class StageOutcome:
+    output: dict
+    mode: str
+    provider: str | None
+    model: str | None
+    agent_key: str
+
+
+def ensure_job(db: Session, project: Project) -> ProductionJob:
+    job = db.scalar(select(ProductionJob).where(ProductionJob.project_id == project.id))
+    if job:
+        return job
+    job = ProductionJob(project_id=project.id, status="idle")
+    db.add(job)
+    db.flush()
+    for index, (stage, _agent) in enumerate(STAGES):
+        db.add(
+            WorkflowStep(
+                job_id=job.id,
+                project_id=project.id,
+                stage=stage,
+                order_index=index,
+                status="pending",
+            )
+        )
+    db.commit()
+    db.refresh(job)
+    return job
+
+
+def _reset_workflow(db: Session, project: Project, job: ProductionJob) -> None:
+    steps = list(db.scalars(select(WorkflowStep).where(WorkflowStep.job_id == job.id)))
+    for step in steps:
+        step.status = "pending"
+        step.mode = None
+        step.provider = None
+        step.model = None
+        step.output_json = None
+        step.error = None
+        step.attempts = 0
+        step.started_at = None
+        step.finished_at = None
+    for model in (Scene, Shot, Character, Script, Storyboard, Timeline):
+        db.execute(delete(model).where(model.project_id == project.id))
+
+
+def start_project(db: Session, project: Project, *, restart: bool = False) -> ProductionJob:
+    job = ensure_job(db, project)
+    if job.status in ACTIVE_STATUSES:
+        raise ActiveJobError("Loyiha allaqachon navbatda yoki ishlamoqda")
+    if job.status == "completed" and not restart:
+        return job
+    if restart:
+        _reset_workflow(db, project, job)
+    job.status = "queued"
+    job.current_stage = None
+    job.error = None
+    job.message = None
+    job.cancel_requested = False
+    project.status = "queued"
+    db.commit()
+    schedule_job(job.id)
+    return job
+
+
+def schedule_job(job_id: str) -> None:
+    existing = _tasks.get(job_id)
+    if existing and not existing.done():
+        return
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        logger.warning("schedule_job called without a running event loop")
+        return
+    task = loop.create_task(run_job(job_id))
+    _tasks[job_id] = task
+    task.add_done_callback(lambda _t: _tasks.pop(job_id, None))
+
+
+def request_pause(db: Session, project: Project) -> ProductionJob:
+    job = ensure_job(db, project)
+    if job.status in ACTIVE_STATUSES:
+        job.status = "paused"
+        job.message = "Foydalanuvchi tomonidan to'xtatildi"
+        project.status = "paused"
+        db.commit()
+    return job
+
+
+def request_cancel(db: Session, project: Project) -> ProductionJob:
+    job = ensure_job(db, project)
+    if job.status not in TERMINAL_STATUSES:
+        job.cancel_requested = True
+        job.status = "cancelled"
+        job.message = "Foydalanuvchi tomonidan bekor qilindi"
+        project.status = "cancelled"
+        db.commit()
+    return job
+
+
+def resume_job(db: Session, project: Project) -> ProductionJob:
+    job = ensure_job(db, project)
+    if job.status in ACTIVE_STATUSES:
+        raise ActiveJobError("Loyiha allaqachon ishlamoqda")
+    if job.status == "completed":
+        return job
+    steps = list(db.scalars(select(WorkflowStep).where(WorkflowStep.job_id == job.id)))
+    for step in steps:
+        if step.status in {"failed", "blocked", "running"}:
+            step.status = "pending"
+            step.error = None
+    job.status = "queued"
+    job.error = None
+    job.message = None
+    job.cancel_requested = False
+    project.status = "queued"
+    db.commit()
+    schedule_job(job.id)
+    return job
+
+
+def recoverable_job_ids() -> list[str]:
+    db = SessionLocal()
+    try:
+        jobs = list(
+            db.scalars(select(ProductionJob).where(ProductionJob.status.in_(["queued", "running"])))
+        )
+        for job in jobs:
+            for step in db.scalars(
+                select(WorkflowStep).where(WorkflowStep.job_id == job.id, WorkflowStep.status == "running")
+            ):
+                step.status = "pending"
+        db.commit()
+        return [job.id for job in jobs]
+    finally:
+        db.close()
+
+
+def _context(db: Session, job: ProductionJob) -> dict[str, Any]:
+    steps = list(db.scalars(select(WorkflowStep).where(WorkflowStep.job_id == job.id)))
+    context: dict[str, Any] = {}
+    for step in sorted(steps, key=lambda s: s.order_index):
+        if step.output_json and step.status == "completed":
+            try:
+                context[step.stage] = json.loads(step.output_json)
+            except json.JSONDecodeError:
+                continue
+    return context
+
+
+def _require(data: Any, keys: list[str]) -> dict:
+    if not isinstance(data, dict):
+        raise ProviderError("Agent JSON obyekt qaytarmadi", error_class="invalid_response")
+    for key in keys:
+        if key not in data:
+            raise ProviderError(f"Agent javobida '{key}' maydoni yo'q", error_class="invalid_response")
+    return data
+
+
+def _offline_for(stage: str, project: Project, context: dict[str, Any]) -> dict:
+    if stage == "BRIEF_ANALYSIS":
+        return offline.brief(project)
+    if stage == "SCRIPT_GENERATION":
+        return offline.script(project, context.get("BRIEF_ANALYSIS", {}))
+    if stage == "STORYBOARD_GENERATION":
+        scenes = context.get("SCRIPT_GENERATION", {}).get("scenes", [])
+        return offline.storyboard(project, scenes)
+    if stage == "CHARACTER_DESIGN":
+        return offline.characters(project, context.get("BRIEF_ANALYSIS", {}))
+    if stage == "SHOT_PLANNING":
+        scenes = context.get("SCRIPT_GENERATION", {}).get("scenes", [])
+        shots = context.get("STORYBOARD_GENERATION", {}).get("shots", [])
+        return offline.shot_plan(project, scenes, shots)
+    raise ProviderError(f"{stage} uchun offline shablon yo'q", error_class="invalid_response")
+
+
+async def _execute_stage(db: Session, project: Project, stage: str) -> StageOutcome:
+    agent_key = dict(STAGES)[stage]
+    context = _context(db, project.job) if project.job else {}
+
+    if stage in AI_STAGES:
+        system, prompt = build_prompt(stage, project, context)
+        router = ProviderRouter(db, project.owner_id)
+        result = await router.generate_text(prompt, project_id=project.id, system=system)
+        if result is None:
+            return StageOutcome(
+                _offline_for(stage, project, context), "offline_template", "offline", "template-v1", agent_key
+            )
+        try:
+            data = _require(extract_json(result.text), list(_required_keys(stage)))
+            return StageOutcome(data, result.mode, result.provider, result.model, agent_key)
+        except ProviderError as exc:
+            logger.warning("invalid structured output from %s: %s", result.provider, exc)
+            payload = _offline_for(stage, project, context)
+            payload["note"] = (
+                f"OGOHLANTIRISH: {result.provider} JSON javobi yaroqsiz bo'lgani uchun "
+                "offline shablon ishlatildi. Bu real AI natijasi emas."
+            )
+            return StageOutcome(
+                payload, "offline_template_fallback", "offline", "template-v1", agent_key
+            )
+
+    if stage == "SHOT_PLANNING":
+        payload = _offline_for(stage, project, context)
+        return StageOutcome(payload, "deterministic", "internal", "scheduler-v1", agent_key)
+
+    if stage == "IMAGE_GENERATION":
+        router = ProviderRouter(db, project.owner_id)
+        if not router.configured_image_providers:
+            raise BlockedStage(
+                "Bepul rasm provayderi sozlanmagan. Rasm generatsiyasi uchun "
+                "Cloudflare API token va account ID ni kiritish yoki "
+                "CLOUDFLARE_API_TOKEN / CLOUDFLARE_ACCOUNT_ID ni sozlash kerak. "
+                "Hech qanday pullik xizmat avtomatik ishga tushirilmaydi."
+            )
+        shots = list(
+            db.scalars(select(Shot).where(Shot.project_id == project.id).order_by(Shot.index))
+        )
+        if not shots:
+            raise BlockedStage("Kadr rejasi topilmadi, rasm generatsiyasini boshlab bo'lmaydi.")
+        brief = context.get("BRIEF_ANALYSIS", {})
+        style = brief.get("visual_style", "")
+        storage = LocalStorage()
+        output_assets: list[dict] = []
+        for shot in shots[:3]:
+            prompt = f"{shot.description}. Visual style: {style}. Cinematic still frame."
+            result = await router.generate_image(prompt, project_id=project.id)
+            if result is None:
+                if not output_assets:
+                    raise BlockedStage(
+                        "Bepul rasm provayderi javob bermadi (kvota yoki vaqtinchalik xatolik). "
+                        "Vazifa to'xtatildi, progress saqlandi."
+                    )
+                break
+            uri, _path = storage.save_bytes(
+                project.id, f"shot-{shot.index:03d}.jpg", result.data
+            )
+            asset = Asset(
+                project_id=project.id,
+                kind="image",
+                name=f"shot-{shot.index:03d}.jpg",
+                uri=uri,
+                mime=result.mime,
+                size_bytes=len(result.data),
+                status="ready",
+                mode=result.mode,
+                meta_json=json.dumps({"shot_index": shot.index, "provider": result.provider}),
+            )
+            db.add(asset)
+            db.flush()
+            shot.status = "image_ready"
+            output_assets.append(
+                {"shot_index": shot.index, "asset_id": asset.id, "uri": uri, "mode": result.mode}
+            )
+        db.commit()
+        return StageOutcome(
+            {
+                "assets": output_assets,
+                "provider": result.provider if output_assets else None,
+                "model": result.model if output_assets else None,
+            },
+            "real_free_api",
+            result.provider if output_assets else None,
+            result.model if output_assets else None,
+            agent_key,
+        )
+
+    if stage == "VIDEO_GENERATION":
+        raise BlockedStage(
+            "Tasdiqlangan bepul video generatsiya provayderi ulanmagan. "
+            "UZ Vision AI soxta video yaratmaydi. Rasm va rejalar saqlangan; "
+            "bepul video API tasdiqlangach vazifani davom ettirish mumkin."
+        )
+
+    raise BlockedStage(
+        f"{STAGE_LABELS.get(stage, stage)} bosqichi uchun tasdiqlangan bepul provayder yo'q. "
+        "Vazifa to'xtatildi va progress saqlandi."
+    )
+
+
+def _required_keys(stage: str) -> set[str]:
+    if stage == "BRIEF_ANALYSIS":
+        return {"title", "logline", "visual_style"}
+    if stage == "SCRIPT_GENERATION":
+        return {"scenes"}
+    if stage == "STORYBOARD_GENERATION":
+        return {"shots"}
+    if stage == "CHARACTER_DESIGN":
+        return {"characters"}
+    return set()
+
+
+def _persist_stage(db: Session, project: Project, stage: str, output: dict) -> None:
+    if stage == "SCRIPT_GENERATION":
+        db.execute(delete(Shot).where(Shot.project_id == project.id))
+        db.execute(delete(Scene).where(Scene.project_id == project.id))
+        scenes = output.get("scenes") or []
+        for index, scene in enumerate(scenes):
+            db.add(
+                Scene(
+                    project_id=project.id,
+                    index=index,
+                    title=str(scene.get("title") or f"{index + 1}-sahna")[:255],
+                    description=str(scene.get("description") or ""),
+                    narration=str(scene.get("narration") or ""),
+                    dialogue=str(scene.get("dialogue") or ""),
+                    duration_seconds=int(float(scene.get("duration_seconds") or 8)),
+                )
+            )
+        version = (db.scalar(select(func.max(Script.version)).where(Script.project_id == project.id)) or 0) + 1
+        db.add(Script(project_id=project.id, version=version, content_json=json.dumps(output, ensure_ascii=False)))
+
+    elif stage == "STORYBOARD_GENERATION":
+        db.execute(delete(Shot).where(Shot.project_id == project.id))
+        scenes = list(db.scalars(select(Scene).where(Scene.project_id == project.id).order_by(Scene.index)))
+        for index, shot in enumerate(output.get("shots") or []):
+            scene_index = int(shot.get("scene_index") or 0)
+            scene_ref = scenes[scene_index].id if 0 <= scene_index < len(scenes) else None
+            db.add(
+                Shot(
+                    project_id=project.id,
+                    scene_id=scene_ref,
+                    index=index,
+                    description=str(shot.get("description") or ""),
+                    camera_json=json.dumps(
+                        {
+                            "shot_type": shot.get("shot_type"),
+                            "movement": shot.get("camera"),
+                            "framing": shot.get("framing"),
+                        },
+                        ensure_ascii=False,
+                    ),
+                    duration_seconds=float(shot.get("duration_seconds") or 3.0),
+                    status="planned",
+                )
+            )
+        version = (
+            db.scalar(select(func.max(Storyboard.version)).where(Storyboard.project_id == project.id)) or 0
+        ) + 1
+        db.add(
+            Storyboard(project_id=project.id, version=version, content_json=json.dumps(output, ensure_ascii=False))
+        )
+
+    elif stage == "CHARACTER_DESIGN":
+        db.execute(delete(Character).where(Character.project_id == project.id))
+        for item in output.get("characters") or []:
+            db.add(
+                Character(
+                    project_id=project.id,
+                    name=str(item.get("name") or "Personaj")[:160],
+                    description=str(item.get("description") or ""),
+                    appearance=str(item.get("appearance") or ""),
+                    continuity_notes=str(item.get("continuity_notes") or ""),
+                )
+            )
+
+    elif stage == "SHOT_PLANNING":
+        shots = list(db.scalars(select(Shot).where(Shot.project_id == project.id).order_by(Shot.index)))
+        planned = output.get("shots") or []
+        for index, shot in enumerate(shots):
+            if index < len(planned):
+                shot.camera_json = json.dumps(planned[index].get("camera") or {}, ensure_ascii=False)
+                shot.duration_seconds = float(planned[index].get("duration_seconds") or shot.duration_seconds)
+        version = (
+            db.scalar(select(func.max(Timeline.version)).where(Timeline.project_id == project.id)) or 0
+        ) + 1
+        db.add(
+            Timeline(
+                project_id=project.id,
+                version=version,
+                content_json=json.dumps(
+                    {
+                        "aspect_ratio": project.aspect_ratio,
+                        "clips": [
+                            {
+                                "shot_index": shot.index,
+                                "duration_seconds": shot.duration_seconds,
+                                "scene_id": shot.scene_id,
+                            }
+                            for shot in shots
+                        ],
+                        "note": "Faqat reja. Video fayllar hali generatsiya qilinmagan.",
+                    },
+                    ensure_ascii=False,
+                ),
+            )
+        )
+
+    elif stage == "BRIEF_ANALYSIS":
+        # Keep the user's title authoritative, store brief as a project version below.
+        pass
+
+    db.flush()
+    version_no = (
+        db.scalar(select(func.max(ProjectVersion.version)).where(ProjectVersion.project_id == project.id)) or 0
+    ) + 1
+    db.add(
+        ProjectVersion(
+            project_id=project.id,
+            version=version_no,
+            snapshot_json=json.dumps(
+                {"stage": stage, "output": output, "status": project.status}, ensure_ascii=False
+            )[:60000],
+        )
+    )
+
+
+def _notify_user(db: Session, project: Project, message: str, level: str = "info") -> None:
+    notify(db, user_id=project.owner_id, project_id=project.id, message=message, level=level)
+
+
+async def run_job(job_id: str) -> None:
+    """Execute a job until completion, pause, block, failure or cancellation."""
+    db = SessionLocal()
+    try:
+        job = db.get(ProductionJob, job_id)
+        if not job or job.status in TERMINAL_STATUSES:
+            return
+        job.status = "running"
+        job.error = None
+        project = db.get(Project, job.project_id)
+        if project:
+            project.status = "running"
+        db.commit()
+
+        while True:
+            db.expire_all()
+            job = db.get(ProductionJob, job_id)
+            if not job:
+                return
+            project = db.get(Project, job.project_id)
+            if project is None:
+                return
+
+            if job.cancel_requested or job.status == "cancelled":
+                job.status = "cancelled"
+                job.message = "Bekor qilindi"
+                project.status = "cancelled"
+                db.commit()
+                return
+            if job.status == "paused":
+                project.status = "paused"
+                db.commit()
+                return
+
+            steps = list(
+                db.scalars(
+                    select(WorkflowStep)
+                    .where(WorkflowStep.job_id == job.id)
+                    .order_by(WorkflowStep.order_index)
+                )
+            )
+            pending = next((s for s in steps if s.status != "completed"), None)
+            if pending is None:
+                job.status = "completed"
+                job.current_stage = None
+                job.message = "Barcha bosqichlar yakunlandi"
+                project.status = "completed"
+                _notify_user(db, project, "Barcha bosqichlar yakunlandi.", "success")
+                db.commit()
+                return
+            if pending.status == "blocked":
+                job.status = "waiting_for_free_quota"
+                job.current_stage = pending.stage
+                job.message = pending.error or "Bepul provayder kutilmoqda"
+                project.status = "waiting_for_free_quota"
+                db.commit()
+                return
+
+            step = pending
+            blocked = False
+            while True:
+                step.status = "running"
+                step.attempts += 1
+                step.started_at = utcnow()
+                job.current_stage = step.stage
+                db.commit()
+
+                run = AgentRun(
+                    project_id=project.id,
+                    job_id=job.id,
+                    agent_key=dict(STAGES)[step.stage],
+                    stage=step.stage,
+                    status="running",
+                    input_json=json.dumps({"idea": project.idea[:1000]}, ensure_ascii=False),
+                )
+                db.add(run)
+                db.commit()
+                started = time.monotonic()
+
+                try:
+                    outcome = await _execute_stage(db, project, step.stage)
+                    elapsed = int((time.monotonic() - started) * 1000)
+                    _persist_stage(db, project, step.stage, outcome.output)
+                    step.status = "completed"
+                    step.mode = outcome.mode
+                    step.provider = outcome.provider
+                    step.model = outcome.model
+                    step.output_json = json.dumps(outcome.output, ensure_ascii=False)
+                    step.error = None
+                    step.finished_at = utcnow()
+                    run.status = "completed"
+                    run.mode = outcome.mode
+                    run.provider = outcome.provider
+                    run.model = outcome.model
+                    run.output_json = json.dumps(outcome.output, ensure_ascii=False)[:20000]
+                    run.latency_ms = elapsed
+                    job.message = f"{STAGE_LABELS[step.stage]} yakunlandi ({outcome.mode})"
+                    db.commit()
+                    break
+                except BlockedStage as exc:
+                    elapsed = int((time.monotonic() - started) * 1000)
+                    step.status = "blocked"
+                    step.error = exc.reason
+                    step.finished_at = utcnow()
+                    job.status = exc.status
+                    job.current_stage = step.stage
+                    job.message = exc.reason
+                    job.error = exc.reason
+                    project.status = exc.status
+                    run.status = "blocked"
+                    run.error = exc.reason
+                    run.latency_ms = elapsed
+                    _notify_user(db, project, exc.reason, "warning")
+                    db.commit()
+                    blocked = True
+                    break
+                except Exception as exc:  # noqa: BLE001 - provider boundary
+                    elapsed = int((time.monotonic() - started) * 1000)
+                    error_class = classify_provider_error(str(exc))
+                    step.error = f"{error_class}: {exc}"[:2000]
+                    run.status = "failed"
+                    run.error = step.error
+                    run.latency_ms = elapsed
+                    db.commit()
+                    if can_retry(error_class, step.attempts, settings.job_max_attempts):
+                        logger.warning("retrying %s (%s) attempt %s", step.stage, error_class, step.attempts)
+                        await asyncio.sleep(0.4)
+                        continue
+                    step.status = "failed"
+                    job.status = "failed"
+                    job.current_stage = step.stage
+                    job.error = step.error
+                    job.message = "Bosqich bajarilmadi"
+                    project.status = "failed"
+                    _notify_user(db, project, f"{STAGE_LABELS[step.stage]} bajarilmadi: {step.error}", "error")
+                    db.commit()
+                    return
+
+            if blocked:
+                return
+    except Exception:  # noqa: BLE001 - background boundary
+        logger.exception("job %s crashed", job_id)
+        try:
+            job = db.get(ProductionJob, job_id)
+            if job:
+                job.status = "failed"
+                job.error = "Ichki kutilmagan xatolik"
+                db.commit()
+        except Exception:  # noqa: BLE001
+            db.rollback()
+    finally:
+        db.close()
+
+
+def build_workflow(db: Session, project: Project) -> dict:
+    job = db.scalar(select(ProductionJob).where(ProductionJob.project_id == project.id))
+    steps = []
+    notifications: list[str] = []
+    if job:
+        steps = list(
+            db.scalars(
+                select(WorkflowStep)
+                .where(WorkflowStep.job_id == job.id)
+                .order_by(WorkflowStep.order_index)
+            )
+        )
+        notes = db.scalars(
+            select(Notification)
+            .where(Notification.project_id == project.id)
+            .order_by(Notification.created_at.desc())
+            .limit(5)
+        )
+        notifications = [note.message for note in notes]
+    return {
+        "project": project,
+        "job": job,
+        "steps": steps,
+        "notifications": notifications,
+        "stages": [{"key": key, "label": STAGE_LABELS[key]} for key, _ in STAGES],
+        "server_time": iso(utcnow()),
+    }

@@ -1,0 +1,17 @@
+services:
+  app:
+    build: .
+    ports:
+      - "8001:8001"
+    environment:
+      ENVIRONMENT: production
+      SECRET_KEY: ${SECRET_KEY:?SECRET_KEY ni o'rnating}
+      DEV_AUTH_ENABLED: "false"
+      FREE_ONLY_MODE: "true"
+      PAID_API_REQUIRES_APPROVAL: "true"
+      AUTO_PAID_FALLBACK: "false"
+      NO_UNAUTHORIZED_BILLING: "true"
+      DEFAULT_BUDGET_USD: "0.0"
+    volumes:
+      - ./backend/data:/app/backend/data
+    restart: unless-stopped

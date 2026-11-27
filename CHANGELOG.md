@@ -1,0 +1,87 @@
+# Changelog
+
+Barcha muhim o'zgarishlar shu faylda qayd etiladi. Format: Keep a Changelog.
+
+## [0.4.0] - 2026-11-27
+
+### Qo'shildi
+
+- Cheklanmagan provayder qo'shish: `POST/GET/PATCH/DELETE /api/providers/custom[/{id}]`.
+- OpenAI-compatible universal adapter (`/chat/completions`) istalgan endpoint uchun.
+- Custom provayderlar `user_providers` jadvalida, kaliti shifrlangan holda saqlanadi.
+- Custom provayderni yoqish/o'chirish va ulanishni tekshirish (`/test`).
+- Frontend "API kalitlar" sahifasida custom provayder formasi va ro'yxati.
+- Provayderlar sahifasida cheklanmagan qo'shish hamda kalit boshqaruviga havola.
+- `PATCH /providers/{name}/enabled` endi JSON body (`{"enabled": bool}`) oladi.
+- 4 yangi test: CRUD, izolyatsiya, URL validatsiya, router integratsiyasi.
+
+### O'zgartirildi
+
+- `GET /api/providers` built-in va custom provayderlarni birga qaytaradi.
+- Hujjatlar: `PROVIDERS.md`, `API.md`, `README.md`.
+
+## [0.3.0] - 2026-11-27
+
+### Qo'shildi
+
+- Brauzerdan API kaliti kiritish: "API kalitlar" sahifasi (`/credentials`) va
+  `GET/PUT/DELETE /api/credentials`.
+- Kalitlar `api_credentials` jadvalida Fernet bilan shifrlanib saqlanadi; API faqat
+  maskalangan qiymatni qaytaradi.
+- Kalitlar foydalanuvchi bo'yicha izolyatsiyalangan; provayder sozlamalari shu foydalanuvchining
+  kalitini ustun qo'yadi.
+- `POST /api/credentials/{provider}/test` — kalitni haqiqiy bepul so'rov bilan tekshirish.
+- Cloudflare uchun `api_key` + `account_id` ikkala qiymatni saqlash.
+- Kiritilgan kalitni o'chirish va audit jurnaliga yozish.
+- SQLite uchun additiv migratsiya (`key_name`, `masked_value`, `note`, `updated_at`).
+- 6 yangi test: shifrlash, izolyatsiya, Cloudflare, validatsiya, o'chirish, router ustunligi.
+
+### O'zgartirildi
+
+- Provayderlar sahifasi va Sozlamalar sahifasi kalitlarni brauzerdan kiritishga yo'naltiradi.
+- Router foydalanuvchi kalitini server kalitidan ustun qo'yadi.
+- `QuotaRecord` hisoblagichida `None` xatoligi tuzatildi.
+
+## [0.2.0] - 2026-11-27
+
+### Qo'shildi
+
+- 17 ta frontend sahifa: Dashboard, New Project, Workspace, Script, Storyboard, Characters,
+  Image/Video/Audio Studio, Timeline, Render Queue, Assets, Providers, Usage, Settings, Security,
+  History, Admin.
+- `PATCH /api/projects/{id}` — loyiha sarlavhasini yangilash.
+- `POST /api/projects/{id}/assets` — xavfsiz multipart fayl yuklash (MIME allowlist, magic bytes,
+  hajm chegarasi, traversal himoyasi).
+- `PATCH /api/projects/{id}/timeline` — klip tartibi va davomiyligini qo'lda tahrirlash, yangi
+  timeline versiyasi.
+- `GET /api/projects/{id}/export` — haqiqiy JSON manifest yuklab olish (`render_ready` bilan).
+- Assets sahifasida yuklash UI, Timeline sahifasida tahrirlash UI, Providers sahifasida admin
+  yoqish/o'chirish.
+- `PageHeader` va `ProjectSelect` komponentlari, URL `?project=` sinxronizatsiyasi.
+- `README.md`, `ARCHITECTURE.md`, `SECURITY.md`, `DEPLOYMENT.md`, `PROVIDERS.md`, `API.md`.
+- `Dockerfile`, `docker-compose.yml`, `.dockerignore`, `backend/.env.example`.
+- Testlar: `test_assets_export.py` — yuklash, timeline, manifest va ruxsatlar (jami 26 test).
+
+### O'zgartirildi
+
+- Workspace sarlavhasini joyida qayta nomlash va manifest tugmasi.
+- New Project sahifasida "Qoralama saqlash" (ish oqimini boshlamasdan loyiha yaratish).
+- Provayder toggle admin uchun ham ishlaydi.
+- Rate limit testlari uchun avtomatik bucket tozalash.
+
+### Ma'lum cheklovlar
+
+- Video, audio va montaj provayderlari ulanmagan; bosqichlar ochiq xabar bilan to'xtaydi.
+- S3 adapteri va Redis limiteri yo'q.
+- Eksport JSON manifest, render qilingan video emas.
+
+## [0.1.0] - 2026-11-26
+
+### Qo'shildi
+
+- FastAPI backend, SQLAlchemy modellari, SQLite, PBKDF2 + HMAC autentifikatsiya.
+- Moliyaviy policy gate (`FREE_ONLY_MODE`, `DEFAULT_BUDGET_USD=0.0`, `AUTO_PAID_FALLBACK=false`).
+- 11 bosqichli davom etuvchan orchestrator va SSE progress.
+- Provayder registri, real bepul adapterlar va deterministik offline shablonlar.
+- Demo loyiha "Marsga sayohat" (offline rejimda IMAGE_GENERATION da to'xtaydi).
+- Asosiy frontend: login, dashboard, loyiha yaratish va workspace.

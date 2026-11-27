@@ -1,0 +1,105 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
+  body {
+    background:
+      radial-gradient(1100px 600px at 8% -10%, rgba(60, 90, 170, 0.22), transparent 60%),
+      radial-gradient(900px 500px at 100% 0%, rgba(91, 140, 255, 0.1), transparent 55%),
+      #090b10;
+    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+  }
+  ::selection {
+    background: rgba(91, 140, 255, 0.35);
+  }
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: #2a3547 transparent;
+  }
+  *::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
+  *::-webkit-scrollbar-thumb {
+    background: #2a3547;
+    border-radius: 999px;
+  }
+}
+
+@layer components {
+  .panel {
+    @apply rounded-2xl border border-ink-600/70 bg-ink-850/80 shadow-panel backdrop-blur;
+  }
+  .panel-pad {
+    @apply p-5;
+  }
+  .btn {
+    @apply inline-flex items-center justify-center gap-2 rounded-lg border border-ink-600 bg-ink-800 px-3.5 py-2 text-sm font-medium text-slate-200 transition hover:border-accent/70 hover:text-white disabled:cursor-not-allowed disabled:opacity-40;
+  }
+  .btn-primary {
+    @apply border-accent bg-accent text-white hover:border-accent hover:bg-accent-dark;
+  }
+  .btn-ghost {
+    @apply border-transparent bg-transparent text-slate-300 hover:bg-ink-800;
+  }
+  .btn-danger {
+    @apply border-coral/40 bg-coral/10 text-coral hover:border-coral hover:text-white;
+  }
+  .input {
+    @apply w-full rounded-lg border border-ink-600 bg-ink-900 px-3.5 py-2.5 text-sm text-slate-100 outline-none transition placeholder:text-slate-500 focus:border-accent focus:ring-2 focus:ring-accent/20;
+  }
+  .label {
+    @apply mb-1.5 block text-xs font-medium uppercase tracking-wider text-slate-400;
+  }
+  .chip {
+    @apply inline-flex items-center gap-1.5 rounded-full border border-ink-600 bg-ink-800 px-2.5 py-1 text-[11px] font-medium text-slate-300;
+  }
+  .nav-link {
+    @apply flex items-center gap-3 rounded-lg px-3 py-2 text-sm text-slate-400 transition hover:bg-ink-800 hover:text-slate-100;
+  }
+  .nav-link-active {
+    @apply bg-accent/10 text-slate-100 ring-1 ring-inset ring-accent/30;
+  }
+  .table-head {
+    @apply text-left text-[11px] font-semibold uppercase tracking-wider text-slate-500;
+  }
+  .kbd {
+    @apply rounded border border-ink-600 bg-ink-900 px-1.5 py-0.5 font-mono text-[11px] text-slate-400;
+  }
+  .mono {
+    @apply font-mono tabular-nums;
+  }
+}
+
+@keyframes pulseDot {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.35;
+  }
+}
+.pulse-dot {
+  animation: pulseDot 1.4s ease-in-out infinite;
+}
+
+@keyframes shimmer {
+  0% {
+    background-position: -200% 0;
+  }
+  100% {
+    background-position: 200% 0;
+  }
+}
+.shimmer {
+  background: linear-gradient(90deg, #151c29 25%, #1d2635 50%, #151c29 75%);
+  background-size: 200% 100%;
+  animation: shimmer 1.4s linear infinite;
+}

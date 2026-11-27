@@ -1,0 +1,421 @@
+<!DOCTYPE html>
+<html lang="uz">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Promt yuklash</title>
+<style>
+  :root {
+    --bg: #0f1115;
+    --panel: #171a21;
+    --panel-2: #1d222b;
+    --border: #2a3040;
+    --text: #e6e9ef;
+    --muted: #8b93a7;
+    --accent: #4f8cff;
+    --accent-2: #22c55e;
+    --danger: #ef4444;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif;
+    background: radial-gradient(1200px 600px at 10% -10%, #1b2436 0%, var(--bg) 55%);
+    color: var(--text);
+    min-height: 100vh;
+  }
+  .wrap { max-width: 1080px; margin: 0 auto; padding: 32px 20px 64px; }
+  header { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; margin-bottom: 24px; }
+  h1 { font-size: 24px; margin: 0 0 4px; letter-spacing: -0.02em; }
+  .sub { color: var(--muted); font-size: 14px; margin: 0; }
+  .badge {
+    font-size: 12px; color: var(--accent);
+    background: rgba(79,140,255,.12); border: 1px solid rgba(79,140,255,.35);
+    padding: 6px 10px; border-radius: 999px; white-space: nowrap;
+  }
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
+  @media (max-width: 800px) { .grid { grid-template-columns: 1fr; } }
+  .card {
+    background: linear-gradient(180deg, var(--panel) 0%, var(--panel-2) 100%);
+    border: 1px solid var(--border);
+    border-radius: 16px;
+    padding: 18px;
+  }
+  .card h2 { font-size: 15px; margin: 0 0 14px; font-weight: 600; }
+  .drop {
+    border: 2px dashed var(--border);
+    border-radius: 14px;
+    padding: 28px 16px;
+    text-align: center;
+    color: var(--muted);
+    cursor: pointer;
+    transition: .18s ease;
+    background: rgba(255,255,255,.015);
+  }
+  .drop:hover, .drop.over { border-color: var(--accent); color: var(--text); background: rgba(79,140,255,.08); }
+  .drop strong { display: block; color: var(--text); font-size: 15px; margin-bottom: 6px; }
+  .drop small { font-size: 12px; }
+  input[type="file"] { display: none; }
+  textarea {
+    width: 100%; min-height: 120px; resize: vertical;
+    background: #10141b; color: var(--text);
+    border: 1px solid var(--border); border-radius: 12px;
+    padding: 12px; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 13px; line-height: 1.5; outline: none;
+  }
+  textarea:focus { border-color: var(--accent); }
+  .row { display: flex; gap: 10px; margin-top: 12px; flex-wrap: wrap; }
+  .row > * { flex: 1 1 auto; }
+  input[type="text"] {
+    background: #10141b; color: var(--text); border: 1px solid var(--border);
+    border-radius: 10px; padding: 10px 12px; font-size: 13px; outline: none;
+  }
+  input[type="text"]:focus { border-color: var(--accent); }
+  button {
+    border: 1px solid var(--border); background: var(--panel-2); color: var(--text);
+    border-radius: 10px; padding: 10px 14px; font-size: 13px; cursor: pointer;
+    transition: .15s ease; font-weight: 500;
+  }
+  button:hover { border-color: var(--accent); }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  button.primary:hover { filter: brightness(1.08); }
+  button.ghost { background: transparent; }
+  button.danger { color: var(--danger); border-color: rgba(239,68,68,.35); }
+  .toolbar { display: flex; gap: 10px; align-items: center; margin-bottom: 14px; }
+  .toolbar input { flex: 1; }
+  .count { color: var(--muted); font-size: 12px; white-space: nowrap; }
+  .list { display: flex; flex-direction: column; gap: 10px; max-height: 520px; overflow-y: auto; }
+  .item {
+    border: 1px solid var(--border); border-radius: 12px;
+    background: #141821; padding: 12px 14px;
+  }
+  .item-head { display: flex; align-items: center; gap: 10px; }
+  .item-name { font-size: 13px; font-weight: 600; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .item-meta { color: var(--muted); font-size: 11px; margin-top: 4px; }
+  .item-body {
+    margin-top: 10px; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 12px; color: #b9c1d4; white-space: pre-wrap; word-break: break-word;
+    max-height: 110px; overflow: hidden; position: relative;
+  }
+  .item-body::after {
+    content: ""; position: absolute; inset: auto 0 0 0; height: 40px;
+    background: linear-gradient(transparent, #141821);
+  }
+  .item.open .item-body { max-height: none; }
+  .item.open .item-body::after { display: none; }
+  .item-actions { display: flex; gap: 8px; margin-top: 10px; flex-wrap: wrap; }
+  .item-actions button { padding: 6px 10px; font-size: 12px; }
+  .empty { color: var(--muted); font-size: 13px; text-align: center; padding: 28px 0; }
+  .hint { color: var(--muted); font-size: 12px; margin-top: 10px; }
+  .toast {
+    position: fixed; bottom: 24px; left: 50%; transform: translate(-50%, 20px);
+    background: #1f2632; border: 1px solid var(--border); color: var(--text);
+    padding: 10px 16px; border-radius: 10px; font-size: 13px;
+    opacity: 0; pointer-events: none; transition: .2s ease; z-index: 50;
+  }
+  .toast.show { opacity: 1; transform: translate(-50%, 0); }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <h1>Promt yuklash</h1>
+      <p class="sub">Faylni sudrab tashlang, matnni joylang yoki promt yozing. Hammasi shu brauzerda saqlanadi.</p>
+    </div>
+    <span class="badge" id="storageInfo">localStorage</span>
+  </header>
+
+  <div class="grid">
+    <section class="card">
+      <h2>1. Fayl yuklash</h2>
+      <div class="drop" id="drop">
+        <strong>Faylni bu yerga tashlang</strong>
+        <small>yoki tanlash uchun bosing — .txt, .md, .json, .prompt va h.k.</small>
+      </div>
+      <input type="file" id="fileInput" multiple accept=".txt,.md,.markdown,.json,.prompt,.yaml,.yml,.csv,text/*">
+      <p class="hint">Bir nechta faylni bir vaqtda yuklash mumkin.</p>
+
+      <h2 style="margin-top:22px">2. Matnni joylash</h2>
+      <textarea id="pasteArea" placeholder="Promt matnini shu yerga yozing yoki joylang..."></textarea>
+      <div class="row">
+        <input type="text" id="pasteName" placeholder="Nomi (ixtiyoriy)">
+        <button class="primary" id="saveText">Saqlash</button>
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="toolbar">
+        <input type="text" id="search" placeholder="Qidirish...">
+        <span class="count" id="count">0 ta</span>
+      </div>
+      <div class="list" id="list"></div>
+      <div class="row" style="margin-top:14px">
+        <button id="exportAll">Hammasini yuklab olish (.json)</button>
+        <button class="danger" id="clearAll">Hammasini tozalash</button>
+      </div>
+    </section>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+  const KEY = "promt_uploads_v1";
+  const $ = (id) => document.getElementById(id);
+
+  const state = {
+    prompts: load(),
+    query: "",
+  };
+
+  function load() {
+    try {
+      const raw = localStorage.getItem(KEY);
+      const arr = raw ? JSON.parse(raw) : [];
+      return Array.isArray(arr) ? arr : [];
+    } catch (e) {
+      return [];
+    }
+  }
+
+  function persist() {
+    try {
+      localStorage.setItem(KEY, JSON.stringify(state.prompts));
+      return true;
+    } catch (e) {
+      toast("Saqlashda xatolik: xotira to'lgan bo'lishi mumkin");
+      return false;
+    }
+  }
+
+  function uid() {
+    return Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+  }
+
+  function toast(msg) {
+    const el = $("toast");
+    el.textContent = msg;
+    el.classList.add("show");
+    clearTimeout(toast._t);
+    toast._t = setTimeout(() => el.classList.remove("show"), 1800);
+  }
+
+  function formatSize(bytes) {
+    if (bytes < 1024) return bytes + " B";
+    if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1) + " KB";
+    return (bytes / (1024 * 1024)).toFixed(2) + " MB";
+  }
+
+  function formatDate(ts) {
+    const d = new Date(ts);
+    return d.toLocaleString();
+  }
+
+  function addPrompt(name, content, source) {
+    const trimmed = (content || "").trim();
+    if (!trimmed) { toast("Bo'sh promt saqlanmadi"); return false; }
+    state.prompts.unshift({
+      id: uid(),
+      name: name && name.trim() ? name.trim() : "promt-" + new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-"),
+      content: trimmed,
+      size: new Blob([trimmed]).size,
+      source: source || "text",
+      createdAt: Date.now(),
+    });
+    return persist();
+  }
+
+  async function handleFiles(files) {
+    const list = Array.from(files || []);
+    if (!list.length) return;
+    let ok = 0;
+    for (const file of list) {
+      try {
+        const text = await file.text();
+        if (addPrompt(file.name, text, "file")) ok++;
+      } catch (e) {
+        toast("O'qishda xatolik: " + file.name);
+      }
+    }
+    if (ok) {
+      render();
+      toast(ok + " ta fayl yuklandi");
+    }
+  }
+
+  function filtered() {
+    const q = state.query.trim().toLowerCase();
+    if (!q) return state.prompts;
+    return state.prompts.filter(
+      (p) => p.name.toLowerCase().includes(q) || p.content.toLowerCase().includes(q)
+    );
+  }
+
+  function render() {
+    const listEl = $("list");
+    const items = filtered();
+    $("count").textContent = items.length + " ta";
+    $("storageInfo").textContent =
+      "localStorage · " + formatSize(new Blob([JSON.stringify(state.prompts)]).size);
+
+    if (!items.length) {
+      listEl.innerHTML =
+        '<div class="empty">' +
+        (state.prompts.length ? "Qidiruvga mos promt topilmadi." : "Hozircha promt yo'q. Fayl yuklang yoki matn saqlang.") +
+        "</div>";
+      return;
+    }
+
+    listEl.innerHTML = "";
+    for (const p of items) {
+      const item = document.createElement("div");
+      item.className = "item";
+      item.dataset.id = p.id;
+
+      const head = document.createElement("div");
+      head.className = "item-head";
+      const name = document.createElement("div");
+      name.className = "item-name";
+      name.textContent = p.name;
+      name.title = p.name;
+      head.appendChild(name);
+
+      const body = document.createElement("div");
+      body.className = "item-body";
+      body.textContent = p.content;
+
+      const meta = document.createElement("div");
+      meta.className = "item-meta";
+      meta.textContent = formatSize(p.size) + " · " + formatDate(p.createdAt) + " · " + p.source;
+
+      const actions = document.createElement("div");
+      actions.className = "item-actions";
+      actions.append(
+        mkBtn("Ko'rish", "ghost", () => item.classList.toggle("open")),
+        mkBtn("Nusxalash", "", () => copyText(p.content)),
+        mkBtn("Yuklab olish", "", () => download(p.name, p.content)),
+        mkBtn("O'chirish", "danger", () => removePrompt(p.id))
+      );
+
+      item.append(head, body, meta, actions);
+      listEl.appendChild(item);
+    }
+  }
+
+  function mkBtn(label, cls, fn) {
+    const b = document.createElement("button");
+    b.textContent = label;
+    if (cls) b.className = cls;
+    b.addEventListener("click", fn);
+    return b;
+  }
+
+  async function copyText(text) {
+    try {
+      await navigator.clipboard.writeText(text);
+      toast("Nusxalandi");
+    } catch (e) {
+      const ta = document.createElement("textarea");
+      ta.value = text;
+      document.body.appendChild(ta);
+      ta.select();
+      try { document.execCommand("copy"); toast("Nusxalandi"); }
+      catch (err) { toast("Nusxalab bo'lmadi"); }
+      ta.remove();
+    }
+  }
+
+  function download(name, content) {
+    const blob = new Blob([content], { type: "text/plain;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = name.endsWith(".txt") ? name : name + ".txt";
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
+  function removePrompt(id) {
+    const p = state.prompts.find((x) => x.id === id);
+    if (!p) return;
+    if (!confirm('"' + p.name + '" o\'chirilsinmi?')) return;
+    state.prompts = state.prompts.filter((x) => x.id !== id);
+    persist();
+    render();
+    toast("O'chirildi");
+  }
+
+  function clearAll() {
+    if (!state.prompts.length) return;
+    if (!confirm("Barcha promtlar o'chirilsinmi?")) return;
+    state.prompts = [];
+    persist();
+    render();
+    toast("Tozalandi");
+  }
+
+  function exportAll() {
+    if (!state.prompts.length) { toast("Yuklab olish uchun promt yo'q"); return; }
+    const blob = new Blob([JSON.stringify(state.prompts, null, 2)], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "promtlar-" + new Date().toISOString().slice(0, 10) + ".json";
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    toast("Eksport qilindi");
+  }
+
+  $("drop").addEventListener("click", () => $("fileInput").click());
+  $("fileInput").addEventListener("change", (e) => {
+    handleFiles(e.target.files);
+    e.target.value = "";
+  });
+
+  ["dragenter", "dragover"].forEach((ev) =>
+    $("drop").addEventListener(ev, (e) => {
+      e.preventDefault();
+      $("drop").classList.add("over");
+    })
+  );
+  ["dragleave", "drop"].forEach((ev) =>
+    $("drop").addEventListener(ev, (e) => {
+      e.preventDefault();
+      $("drop").classList.remove("over");
+    })
+  );
+  $("drop").addEventListener("drop", (e) => {
+    if (e.dataTransfer && e.dataTransfer.files) handleFiles(e.dataTransfer.files);
+  });
+
+  document.addEventListener("dragover", (e) => e.preventDefault());
+  document.addEventListener("drop", (e) => e.preventDefault());
+
+  $("saveText").addEventListener("click", () => {
+    const name = $("pasteName").value;
+    const content = $("pasteArea").value;
+    if (addPrompt(name, content, "text")) {
+      $("pasteArea").value = "";
+      $("pasteName").value = "";
+      render();
+      toast("Saqlandi");
+    }
+  });
+
+  $("search").addEventListener("input", (e) => {
+    state.query = e.target.value;
+    render();
+  });
+
+  $("exportAll").addEventListener("click", exportAll);
+  $("clearAll").addEventListener("click", clearAll);
+
+  render();
+</script>
+</body>
+</html>
