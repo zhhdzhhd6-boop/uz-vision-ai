@@ -15,3 +15,16 @@ services:
     volumes:
       - ./backend/data:/app/backend/data
     restart: unless-stopped
+
+  mcp:
+    build:
+      context: .
+      dockerfile: Dockerfile.mcp
+    ports:
+      - "8080:8080"
+    environment:
+      UZVISION_API_URL: http://app:8001
+      UZVISION_TOKEN: ${UZVISION_TOKEN:?UZVISION_TOKEN ni o'rnating}
+    depends_on:
+      - app
+    restart: unless-stopped

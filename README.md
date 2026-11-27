@@ -178,6 +178,7 @@ To'liq ma'lumot: `API.md`.
 - `DEPLOYMENT.md` — development, Docker, PostgreSQL, reverse proxy.
 - `PROVIDERS.md` — bepul provayderlar va yangi adapter qo'shish.
 - `API.md` — endpointlar va misollar.
+- `MCP.md` — tashqi AI agentlar uchun MCP server.
 - `CHANGELOG.md` — versiyalar tarixi.
 
 ## Testlar

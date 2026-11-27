@@ -2,6 +2,22 @@
 
 Barcha muhim o'zgarishlar shu faylda qayd etiladi. Format: Keep a Changelog.
 
+## [0.5.0] - 2026-11-27
+
+### Qo'shildi
+
+- MCP server (`mcp_server/`) — tashqi AI agentlar uchun 11 ta tool.
+- Streamable HTTP transport, `/health` endpoint.
+- `Dockerfile.mcp`, `docker-compose.yml` ga `mcp` servisi.
+- Railway IaC (`.railway/railway.ts`) — Dockerfile builder, doimiy volume.
+- `MCP.md` hujjati.
+
+### O'zgartirildi
+
+- Railway deploy: `Dockerfile` → `Dockerfile.app` (MCP alohida).
+- GitHub: https://github.com/zhhdzhhd6-boop/uz-vision-ai
+- MCP repo: https://github.com/zhhdzhhd6-boop/uzvision-mcp
+
 ## [0.4.0] - 2026-11-27
 
 ### Qo'shildi

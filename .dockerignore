@@ -7,5 +7,6 @@ backend/__pycache__
 backend/**/__pycache__
 backend/.pytest_cache
 backend/data
+mcp_server/__pycache__
 .monkeycode-tmp-files
 *.pyc
