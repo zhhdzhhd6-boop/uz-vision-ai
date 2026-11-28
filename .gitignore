@@ -85,6 +85,8 @@
 *.exe
 *.out
 *.app
+!Dockerfile.app
+!Dockerfile.mcp
 *.dll
 *.dylib
 *.so
