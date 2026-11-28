@@ -62,7 +62,8 @@ export default function RenderQueue() {
       <div className="flex items-start gap-2 rounded-xl border border-amber/30 bg-amber/[0.06] px-4 py-3 text-xs leading-relaxed text-amber">
         <Icon name="alert" size={15} className="mt-0.5 shrink-0" />
         <p>
-          Yakuniy render uchun video/audio/editor provayderlari talab qilinadi. Ular sozlanmagan bo'lsa,
+          Yakuniy render ffmpeg bilan deterministik bajariladi: rasmlardan Ken Burns video, edge-tts
+          narratsiyasi va montaj. Bu AI video generatsiyasi emas. Bepul rasm provayderi bo'lmasa,
           vazifa halol xabar bilan to'xtaydi va progress saqlanadi. Hech qanday pullik render avtomatik
           boshlanmaydi.
         </p>

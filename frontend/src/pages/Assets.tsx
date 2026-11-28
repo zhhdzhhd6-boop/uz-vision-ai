@@ -5,6 +5,7 @@ import type { Artifacts, Asset } from "../types";
 import { useAsync } from "../hooks";
 import EmptyState, { ErrorBox, Spinner } from "../components/EmptyState";
 import Icon from "../components/Icon";
+import MediaPreview from "../components/MediaPreview";
 import PageHeader from "../components/PageHeader";
 import { ProjectSelect, useProjectChoice } from "../components/ProjectSelect";
 import { ModeBadge } from "../components/Status";
@@ -240,22 +241,30 @@ export default function Assets() {
 }
 
 function AssetRow({ asset }: { asset: Asset }) {
+  const playable = asset.kind === "video" || asset.kind === "audio";
   return (
-    <div className="flex flex-wrap items-center gap-3 px-5 py-3">
-      <span className="flex h-9 w-9 items-center justify-center rounded-lg border border-ink-600 bg-ink-800 text-slate-400">
-        <Icon name={iconFor(asset.kind)} size={16} />
-      </span>
-      <div className="min-w-0 flex-1">
-        <p className="truncate text-xs font-medium text-slate-200">{asset.name}</p>
-        <p className="text-[10px] text-slate-500">
-          {asset.kind} · {asset.mime || "noma'lum"} · {formatBytes(asset.size_bytes)}
-        </p>
+    <div className="px-5 py-3">
+      <div className="flex flex-wrap items-center gap-3">
+        <span className="flex h-9 w-9 items-center justify-center rounded-lg border border-ink-600 bg-ink-800 text-slate-400">
+          <Icon name={iconFor(asset.kind)} size={16} />
+        </span>
+        <div className="min-w-0 flex-1">
+          <p className="truncate text-xs font-medium text-slate-200">{asset.name}</p>
+          <p className="text-[10px] text-slate-500">
+            {asset.kind} · {asset.mime || "noma'lum"} · {formatBytes(asset.size_bytes)}
+          </p>
+        </div>
+        <ModeBadge mode={asset.mode} />
+        <span className="chip !py-0.5 text-[10px]">{asset.status}</span>
+        <a href={asset.uri} target="_blank" rel="noreferrer" className="btn !px-2.5 !py-1.5" title="Ochish">
+          <Icon name="external" size={13} />
+        </a>
       </div>
-      <ModeBadge mode={asset.mode} />
-      <span className="chip !py-0.5 text-[10px]">{asset.status}</span>
-      <a href={asset.uri} target="_blank" rel="noreferrer" className="btn !px-2.5 !py-1.5" title="Ochish">
-        <Icon name="external" size={13} />
-      </a>
+      {playable && (
+        <div className="mt-3">
+          <MediaPreview asset={asset} maxHeight="18rem" />
+        </div>
+      )}
     </div>
   );
 }

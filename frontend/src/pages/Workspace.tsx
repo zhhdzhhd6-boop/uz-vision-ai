@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
-import { api, formatDate, streamEvents } from "../api";
+import { api, formatBytes, formatDate, streamEvents } from "../api";
 import type { Artifacts, StageOutput, Step, Workflow } from "../types";
 import { useAsync } from "../hooks";
 import { ErrorBox, Spinner } from "../components/EmptyState";
 import EmptyState from "../components/EmptyState";
 import Icon from "../components/Icon";
+import MediaPreview from "../components/MediaPreview";
 import { ModeBadge, ProgressBar, StatusBadge, statusLabel } from "../components/Status";
 
 const STAGE_LABELS: Record<string, string> = {
@@ -29,9 +30,9 @@ const STAGE_HINTS: Record<string, string> = {
   CHARACTER_DESIGN: "Personaj tashqi ko'rinishi va davomiylik qoidalari.",
   SHOT_PLANNING: "Kamera harakati, plan va davomiylikni hisoblaydi.",
   IMAGE_GENERATION: "Bepul rasm API orqali kadr tasvirlarini yaratadi.",
-  VIDEO_GENERATION: "Bepul video API mavjud bo'lsagina klip yaratadi.",
-  AUDIO_GENERATION: "Narratsiya va ovoz provayderlari.",
-  VIDEO_EDITING: "Timeline yig'ish va montaj.",
+  VIDEO_GENERATION: "Tayyor rasmlardan deterministik Ken Burns video yig'adi (AI video emas).",
+  AUDIO_GENERATION: "Narratsiya bepul edge-tts orqali sintezlanadi.",
+  VIDEO_EDITING: "Video va audioni ffmpeg bilan yakuniy montaj qiladi.",
   QUALITY_CONTROL: "Natijalarni tekshirish va qayta generatsiya.",
   FINAL_EXPORT: "Yakuniy videoni eksport qilish.",
 };
@@ -158,6 +159,9 @@ export default function Workspace() {
   const completed = steps.filter((step) => step.status === "completed").length;
   const offlineSteps = steps.filter((step) => step.mode?.startsWith("offline"));
   const jobStatus = job?.status ?? project.status;
+  const finalVideo =
+    (artifacts?.assets ?? []).find((asset) => asset.kind === "video" && asset.name === "final.mp4") ??
+    (artifacts?.assets ?? []).find((asset) => asset.kind === "video");
   const providerConfigured = (providers.data ?? []).some((provider) => provider.configured);
 
   const runAction = async (label: string, action: () => Promise<unknown>) => {
@@ -399,6 +403,27 @@ export default function Workspace() {
           </button>
         ))}
       </div>
+
+      {finalVideo && (
+        <section className="panel overflow-hidden">
+          <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-3">
+            <div>
+              <h2 className="text-sm font-semibold text-slate-100">Yakuniy video</h2>
+              <p className="text-[11px] text-slate-500">
+                Deterministik montaj · AI video generatsiyasi emas · {formatBytes(finalVideo.size_bytes)}
+              </p>
+            </div>
+            <div className="flex items-center gap-2">
+              <ModeBadge mode={finalVideo.mode} />
+              <a href={finalVideo.uri} download className="btn btn-primary !px-3 !py-1.5 text-xs">
+                <Icon name="render" size={13} />
+                Yuklab olish
+              </a>
+            </div>
+          </div>
+          <MediaPreview asset={finalVideo} maxHeight="34rem" />
+        </section>
+      )}
 
       <div className="grid gap-5 xl:grid-cols-[1.7fr_1fr]">
         <div className="space-y-5">

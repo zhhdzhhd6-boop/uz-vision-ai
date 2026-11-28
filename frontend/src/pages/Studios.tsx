@@ -5,6 +5,7 @@ import type { Artifacts, Asset, StageOutput } from "../types";
 import { useAsync } from "../hooks";
 import EmptyState, { ErrorBox, Spinner } from "../components/EmptyState";
 import Icon from "../components/Icon";
+import MediaPreview from "../components/MediaPreview";
 import PageHeader from "../components/PageHeader";
 import { ProjectSelect, useProjectChoice } from "../components/ProjectSelect";
 import { ModeBadge, StatusBadge } from "../components/Status";
@@ -26,24 +27,24 @@ const CONFIG: Record<
     empty: "Rasm hali yaratilmagan. Bepul rasm provayderi sozlangach, kadr tasvirlari shu yerda paydo bo'ladi.",
   },
   video: {
-    eyebrow: "Generatsiya",
+    eyebrow: "Montaj",
     title: "Video studiyasi",
     description:
-      "Kadrlardan qisqa videolar. UZ Vision AI tasdiqlangan bepul video API bo'lmasa, soxta video yaratmaydi.",
+      "Tayyor rasmlardan deterministik Ken Burns video yig'iladi. Bu AI video generatsiyasi emas va shunday belgilanadi.",
     stage: "VIDEO_GENERATION",
-    stageLabel: "Video generatsiyasi",
+    stageLabel: "Video yig'ish",
     icon: "video",
-    empty: "Video hali yaratilmagan. Tasdiqlangan bepul video provayderi ulanmagan.",
+    empty: "Video hali yig'ilmagan. Rasm generatsiyasi yakunlangach avtomatik yig'iladi.",
   },
   audio: {
     eyebrow: "Generatsiya",
     title: "Audio studiyasi",
     description:
-      "Narratsiya va ovoz. Ovoz faqat real bepul provayder orqali yaratiladi; offline rejimda faqat matnli reja saqlanadi.",
+      "Narratsiya bepul edge-tts orqali sintezlanadi; xizmat ishlamasa jim audio qo'shiladi.",
     stage: "AUDIO_GENERATION",
     stageLabel: "Audio generatsiyasi",
     icon: "audio",
-    empty: "Audio hali yaratilmagan. Ovoz provayderi sozlanmagan.",
+    empty: "Audio hali yaratilmagan. Ssenariy narratsiyasi tayyor bo'lgach sintezlanadi.",
   },
 };
 
@@ -173,22 +174,31 @@ export default function Studios({ kind }: { kind: Kind }) {
                 <EmptyState icon="image" title="Tasvir yo'q" description={config.empty} />
               )
             ) : assets.length > 0 ? (
-              <div className="panel divide-y divide-ink-700/60">
+              <div className="grid gap-4">
                 {assets.map((asset) => (
-                  <div key={asset.id} className="flex flex-wrap items-center gap-3 px-5 py-3">
-                    <span className="flex h-8 w-8 items-center justify-center rounded-lg border border-ink-600 bg-ink-800 text-slate-400">
-                      <Icon name={config.icon} size={15} />
-                    </span>
-                    <div className="min-w-0 flex-1">
-                      <p className="truncate text-xs font-medium text-slate-200">{asset.name}</p>
-                      <p className="text-[10px] text-slate-500">
-                        {asset.mime || "noma'lum"} · {formatBytes(asset.size_bytes)}
-                      </p>
+                  <div key={asset.id} className="panel panel-pad space-y-3">
+                    <div className="flex flex-wrap items-center gap-3">
+                      <span className="flex h-8 w-8 items-center justify-center rounded-lg border border-ink-600 bg-ink-800 text-slate-400">
+                        <Icon name={config.icon} size={15} />
+                      </span>
+                      <div className="min-w-0 flex-1">
+                        <p className="truncate text-xs font-medium text-slate-200">{asset.name}</p>
+                        <p className="text-[10px] text-slate-500">
+                          {asset.mime || "noma'lum"} · {formatBytes(asset.size_bytes)}
+                        </p>
+                      </div>
+                      <ModeBadge mode={asset.mode} />
+                      <a
+                        href={asset.uri}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="btn !px-2.5 !py-1.5"
+                        title="Yangi oynada ochish"
+                      >
+                        <Icon name="external" size={13} />
+                      </a>
                     </div>
-                    <ModeBadge mode={asset.mode} />
-                    <a href={asset.uri} target="_blank" rel="noreferrer" className="btn !px-2.5 !py-1.5">
-                      <Icon name="external" size={13} />
-                    </a>
+                    <MediaPreview asset={asset} />
                   </div>
                 ))}
               </div>
