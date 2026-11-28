@@ -38,6 +38,11 @@ class LocalStorage:
         path.write_bytes(data)
         return f"/media/{safe_filename(project_id)}/{final_name}", str(path)
 
+    def path_for(self, uri: str) -> Path:
+        """Resolve a stored ``/media/...`` URI to an absolute local path."""
+        relative = uri.removeprefix("/media/").lstrip("/")
+        return self.root / relative
+
 
 def audit(
     db: Session,

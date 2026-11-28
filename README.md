@@ -4,7 +4,9 @@ To'liq bulutda ishlaydigan avtonom AI kinostudiya platformasi. Foydalanuvchi faq
 foydalanadi; lokal AI model, Ollama, LM Studio, ComfyUI yoki GPU talab qilinmaydi.
 
 Platforma g'oyani brif, ssenariy, storyboard, personajlar va kadr rejasiga aylantiradi, so'ngra
-bepul bulut provayderlari mavjud bo'lsa rasm/video/audio generatsiyasini davom ettiradi. Bepul
+bepul bulut provayderlari orqali rasm generatsiya qiladi. Rasmlardan deterministik harakatli video
+(Ken Burns) yig'iladi, narratsiya bepul `edge-tts` bilan sintezlanadi va `ffmpeg` yordamida montaj
+qilinadi. Bu AI video generatsiyasi emas va interfeysda `DETERMINISTIK` deb belgilanadi. Bepul
 provayder bo'lmasa, vazifa halol xabar bilan to'xtaydi va progress saqlanadi.
 
 ## Asosiy tamoyillar
@@ -42,9 +44,9 @@ graph LR
 4. `CHARACTER_DESIGN` — personajlar
 5. `SHOT_PLANNING` — kadr rejasi (deterministik)
 6. `IMAGE_GENERATION` — rasm generatsiyasi (bepul rasm provayderi kerak)
-7. `VIDEO_GENERATION` — video generatsiyasi (hozircha provayder yo'q)
-8. `AUDIO_GENERATION` — audio (hozircha provayder yo'q)
-9. `VIDEO_EDITING` — montaj
+7. `VIDEO_GENERATION` — rasmlardan deterministik Ken Burns video (`ffmpeg`, AI video emas)
+8. `AUDIO_GENERATION` — bepul `edge-tts` narratsiya (muvaffaqiyatsiz bo'lsa jim audio)
+9. `VIDEO_EDITING` — `ffmpeg` bilan video va audio montaji
 10. `QUALITY_CONTROL` — sifat nazorati
 11. `FINAL_EXPORT` — yakuniy eksport
 
@@ -193,7 +195,10 @@ timeline tahrirlash va manifest eksportini qamrab oladi (26 test).
 
 ## Ma'lum cheklovlar
 
-- Video, audio va montaj provayderlari hali ulanmagan. Bu bosqichlar ochiq xabar bilan to'xtaydi.
+- AI video provideri hali ulanmagan. Video bosqichi tayyor rasmlardan deterministik Ken Burns
+  harakati sifatida yig'iladi va `DETERMINISTIK` deb belgilanadi — bu AI video emas.
+- Narratsiya `edge-tts` bepul xizmatiga bog'liq; xizmat ishlamasa, matn saqlanadi va jim audio
+  qo'shiladi.
 - Tasdiqlangan pullik chaqiruv uchun adapter yo'q; tasdiq yozib olinadi, lekin to'lovga olib
   kelmaydi.
 - S3 adapteri uchun konfiguratsiya maydonlari mavjud, ammo joriy versiyada lokal media saqlash

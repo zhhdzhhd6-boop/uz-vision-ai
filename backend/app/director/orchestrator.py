@@ -11,8 +11,10 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import tempfile
 import time
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 from sqlalchemy import delete, func, select
@@ -20,6 +22,15 @@ from sqlalchemy.orm import Session
 
 from ..config import settings
 from ..database import SessionLocal
+from ..media_tools import (
+    build_motion_clip,
+    concat_clips,
+    ffmpeg_available,
+    make_silence,
+    mux_audio,
+    probe_duration,
+    resolution_for,
+)
 from ..models import (
     AgentRun,
     Asset,
@@ -71,6 +82,19 @@ STAGE_LABELS = {
     "QUALITY_CONTROL": "Sifat nazorati",
     "FINAL_EXPORT": "Yakuniy eksport",
 }
+
+_TTS_VOICES = {
+    "uz": "uz-UZ-SardorNeural",
+    "ru": "ru-RU-DmitryNeural",
+    "en": "en-US-GuyNeural",
+    "tr": "tr-TR-AhmetNeural",
+    "kk": "kk-KZ-DauletNeural",
+}
+
+
+def _tts_voice(language: str | None) -> str:
+    return _TTS_VOICES.get((language or "uz").lower(), "en-US-GuyNeural")
+
 
 ACTIVE_STATUSES = {"queued", "running"}
 TERMINAL_STATUSES = {"completed", "failed", "cancelled"}
@@ -359,10 +383,338 @@ async def _execute_stage(db: Session, project: Project, stage: str) -> StageOutc
         )
 
     if stage == "VIDEO_GENERATION":
-        raise BlockedStage(
-            "Tasdiqlangan bepul video generatsiya provayderi ulanmagan. "
-            "UZ Vision AI soxta video yaratmaydi. Rasm va rejalar saqlangan; "
-            "bepul video API tasdiqlangach vazifani davom ettirish mumkin."
+        storage = LocalStorage()
+        shots = list(
+            db.scalars(select(Shot).where(Shot.project_id == project.id).order_by(Shot.index))
+        )
+        if not shots:
+            raise BlockedStage("Kadr rejasi yo'q, video yig'ib bo'lmaydi.")
+        images = list(
+            db.scalars(
+                select(Asset)
+                .where(
+                    Asset.project_id == project.id,
+                    Asset.kind == "image",
+                    Asset.status == "ready",
+                )
+                .order_by(Asset.created_at)
+            )
+        )
+        if not images:
+            raise BlockedStage(
+                "Hozircha tayyor rasm yo'q. UZ Vision AI soxta video yaratmaydi; "
+                "rasm generatsiyasi yakunlangach rasmlardan deterministik video yig'iladi."
+            )
+        if not ffmpeg_available():
+            raise BlockedStage(
+                "Serverda ffmpeg topilmadi. Deterministik video yig'ish uchun ffmpeg kerak."
+            )
+        width, height = resolution_for(project.aspect_ratio)
+        by_shot: dict[int, Asset] = {}
+        for image in images:
+            try:
+                meta = json.loads(image.meta_json or "{}")
+            except json.JSONDecodeError:
+                meta = {}
+            index = meta.get("shot_index")
+            if isinstance(index, int):
+                by_shot.setdefault(index, image)
+        ordered = [
+            by_shot.get(shot.index, images[position % len(images)])
+            for position, shot in enumerate(shots)
+        ]
+
+        with tempfile.TemporaryDirectory(prefix="uzvision-video-") as tmp:
+            clips: list[str] = []
+            for position, (shot, image) in enumerate(zip(shots, ordered)):
+                duration = max(1.5, min(float(shot.duration_seconds or 3.0), 8.0))
+                clip_path = Path(tmp) / f"clip-{position:03d}.mp4"
+                build_motion_clip(
+                    storage.path_for(image.uri),
+                    clip_path,
+                    duration,
+                    width,
+                    height,
+                    zoom_in=position % 2 == 0,
+                )
+                clips.append(str(clip_path))
+            silent_path = Path(tmp) / "silent.mp4"
+            concat_clips(clips, silent_path)
+            data = silent_path.read_bytes()
+            duration_total = probe_duration(silent_path)
+
+        uri, _path = storage.save_bytes(project.id, "motion-cut.mp4", data)
+        asset = Asset(
+            project_id=project.id,
+            kind="video",
+            name="motion-cut.mp4",
+            uri=uri,
+            mime="video/mp4",
+            size_bytes=len(data),
+            status="ready",
+            mode="deterministic",
+            meta_json=json.dumps(
+                {
+                    "stage": "VIDEO_GENERATION",
+                    "provider": "internal_ffmpeg",
+                    "model": "kenburns-v1",
+                    "ai_video": False,
+                    "duration_seconds": duration_total,
+                    "note": "AI video emas: mavjud AI rasmlardan deterministik harakatli video.",
+                },
+                ensure_ascii=False,
+            ),
+        )
+        db.add(asset)
+        db.commit()
+        return StageOutcome(
+            {
+                "asset_id": asset.id,
+                "uri": uri,
+                "duration_seconds": duration_total,
+                "shots": len(clips),
+                "provider": "internal_ffmpeg",
+                "model": "kenburns-v1",
+                "note": "AI video generatsiyasi emas: rasmlardan deterministik Ken Burns video.",
+            },
+            "deterministic",
+            "internal_ffmpeg",
+            "kenburns-v1",
+            agent_key,
+        )
+
+    if stage == "AUDIO_GENERATION":
+        storage = LocalStorage()
+        scenes = list(
+            db.scalars(select(Scene).where(Scene.project_id == project.id).order_by(Scene.index))
+        )
+        narration = " ".join(
+            scene.narration.strip() for scene in scenes if (scene.narration or "").strip()
+        ).strip()
+        if not narration:
+            narration = f"{project.title}. {project.idea}".strip()[:1200]
+        shots = list(
+            db.scalars(select(Shot).where(Shot.project_id == project.id).order_by(Shot.index))
+        )
+        total = sum(max(1.5, min(float(shot.duration_seconds or 3.0), 8.0)) for shot in shots)
+        if total <= 0:
+            total = float(project.target_duration_seconds or 30)
+        voice = _tts_voice(project.language)
+        mode, provider, model = "deterministic", "internal_ffmpeg", "silence"
+        with tempfile.TemporaryDirectory(prefix="uzvision-audio-") as tmp:
+            audio_path = Path(tmp) / "narration.mp3"
+            produced = False
+            try:
+                import edge_tts
+
+                communicate = edge_tts.Communicate(narration[:4000], voice)
+                await asyncio.wait_for(
+                    communicate.save(str(audio_path)),
+                    timeout=max(settings.provider_timeout_seconds * 2, 60.0),
+                )
+                produced = audio_path.exists() and audio_path.stat().st_size > 1200
+                if produced:
+                    mode, provider, model = "free_tts", "edge_tts", voice
+            except Exception as exc:  # noqa: BLE001 - optional free TTS
+                logger.warning("edge-tts failed (%s), falling back to silence", exc)
+            if not produced:
+                if not ffmpeg_available():
+                    raise BlockedStage(
+                        "Ovoz sintezi muvaffaqiyatsiz va serverda ffmpeg yo'q. "
+                        "Audio bosqichi to'xtatildi."
+                    )
+                make_silence(audio_path, total)
+            data = audio_path.read_bytes()
+            duration = probe_duration(audio_path)
+
+        uri, _path = storage.save_bytes(project.id, "narration.mp3", data)
+        asset = Asset(
+            project_id=project.id,
+            kind="audio",
+            name="narration.mp3",
+            uri=uri,
+            mime="audio/mpeg",
+            size_bytes=len(data),
+            status="ready",
+            mode=mode,
+            meta_json=json.dumps(
+                {
+                    "stage": "AUDIO_GENERATION",
+                    "provider": provider,
+                    "model": model,
+                    "duration_seconds": duration,
+                    "voice": voice,
+                    "note": (
+                        "Bepul edge-tts ovoz sintezi."
+                        if mode == "free_tts"
+                        else "Narratsiya matni saqlandi; audio jim (deterministik)."
+                    ),
+                },
+                ensure_ascii=False,
+            ),
+        )
+        db.add(asset)
+        db.commit()
+        return StageOutcome(
+            {
+                "asset_id": asset.id,
+                "uri": uri,
+                "duration_seconds": duration,
+                "provider": provider,
+                "model": model,
+                "narration_chars": len(narration),
+            },
+            mode,
+            provider,
+            model,
+            agent_key,
+        )
+
+    if stage == "VIDEO_EDITING":
+        storage = LocalStorage()
+        video = db.scalar(
+            select(Asset)
+            .where(
+                Asset.project_id == project.id,
+                Asset.kind == "video",
+                Asset.status == "ready",
+            )
+            .order_by(Asset.created_at.desc())
+        )
+        if not video:
+            raise BlockedStage("Montaj uchun tayyor video topilmadi.")
+        audio = db.scalar(
+            select(Asset)
+            .where(
+                Asset.project_id == project.id,
+                Asset.kind == "audio",
+                Asset.status == "ready",
+            )
+            .order_by(Asset.created_at.desc())
+        )
+        if not ffmpeg_available():
+            raise BlockedStage("Montaj uchun serverda ffmpeg kerak.")
+        with tempfile.TemporaryDirectory(prefix="uzvision-edit-") as tmp:
+            final_path = Path(tmp) / "final.mp4"
+            video_path = storage.path_for(video.uri)
+            audio_path = storage.path_for(audio.uri) if audio else None
+            if audio_path and audio_path.exists():
+                mux_audio(video_path, audio_path, final_path)
+            else:
+                final_path.write_bytes(video_path.read_bytes())
+            data = final_path.read_bytes()
+            duration = probe_duration(final_path)
+
+        uri, _path = storage.save_bytes(project.id, "final.mp4", data)
+        asset = Asset(
+            project_id=project.id,
+            kind="video",
+            name="final.mp4",
+            uri=uri,
+            mime="video/mp4",
+            size_bytes=len(data),
+            status="ready",
+            mode="deterministic",
+            meta_json=json.dumps(
+                {
+                    "stage": "VIDEO_EDITING",
+                    "provider": "internal_ffmpeg",
+                    "model": "mux-v1",
+                    "duration_seconds": duration,
+                    "video_source": video.uri,
+                    "audio_source": audio.uri if audio else None,
+                    "ai_video": False,
+                },
+                ensure_ascii=False,
+            ),
+        )
+        db.add(asset)
+        db.commit()
+        return StageOutcome(
+            {
+                "asset_id": asset.id,
+                "uri": uri,
+                "duration_seconds": duration,
+                "video_source": video.uri,
+                "audio_source": audio.uri if audio else None,
+                "note": "Yakuniy fayl deterministik montaj natijasi, AI video emas.",
+            },
+            "deterministic",
+            "internal_ffmpeg",
+            "mux-v1",
+            agent_key,
+        )
+
+    if stage == "QUALITY_CONTROL":
+        storage = LocalStorage()
+        video = db.scalar(
+            select(Asset)
+            .where(
+                Asset.project_id == project.id,
+                Asset.kind == "video",
+                Asset.status == "ready",
+            )
+            .order_by(Asset.created_at.desc())
+        )
+        if not video:
+            raise BlockedStage("Sifat nazorati uchun yakuniy video topilmadi.")
+        duration = probe_duration(storage.path_for(video.uri))
+        if duration <= 0.5:
+            raise ProviderError(
+                "Yakuniy video davomiyligi nolga teng yoki fayl buzilgan.",
+                error_class="invalid_response",
+            )
+        checks = {
+            "asset_exists": storage.path_for(video.uri).exists(),
+            "size_bytes": video.size_bytes,
+            "duration_seconds": duration,
+            "has_video": True,
+        }
+        return StageOutcome(
+            {"passed": True, "checks": checks, "asset_id": video.id, "uri": video.uri},
+            "deterministic",
+            "internal_ffmpeg",
+            "qc-v1",
+            agent_key,
+        )
+
+    if stage == "FINAL_EXPORT":
+        storage = LocalStorage()
+        video = db.scalar(
+            select(Asset)
+            .where(
+                Asset.project_id == project.id,
+                Asset.kind == "video",
+                Asset.status == "ready",
+            )
+            .order_by(Asset.created_at.desc())
+        )
+        if not video:
+            raise BlockedStage("Eksport uchun yakuniy video topilmadi.")
+        manifest = {
+            "format": "uzvision.final.v1",
+            "project_id": project.id,
+            "title": project.title,
+            "language": project.language,
+            "aspect_ratio": project.aspect_ratio,
+            "video_uri": video.uri,
+            "video_mode": video.mode,
+            "note": "Bu deterministik montaj natijasi; AI video generatsiyasi emas.",
+        }
+        data = json.dumps(manifest, ensure_ascii=False, indent=2).encode("utf-8")
+        manifest_uri, _path = storage.save_bytes(project.id, "final-manifest.json", data)
+        return StageOutcome(
+            {
+                "video_uri": video.uri,
+                "video_asset_id": video.id,
+                "manifest_uri": manifest_uri,
+                "format": "uzvision.final.v1",
+                "note": manifest["note"],
+            },
+            "deterministic",
+            "internal_export",
+            "manifest-v1",
+            agent_key,
         )
 
     raise BlockedStage(

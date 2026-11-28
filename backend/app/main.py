@@ -48,7 +48,7 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(
     title=settings.app_name,
-    version="0.5.0",
+    version="0.6.0",
     description=(
         "Cloud-only autonomous AI filmmaking platform with a strict free-only "
         "financial policy. No local inference is required."
@@ -122,7 +122,7 @@ def health() -> dict:
     return {
         "status": "ok" if db_ok else "degraded",
         "service": settings.app_name,
-        "version": "0.5.0",
+        "version": "0.6.0",
         "database": "ok" if db_ok else "error",
         "cloud_only": True,
         "local_inference": False,

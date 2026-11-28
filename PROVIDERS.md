@@ -18,7 +18,10 @@
 | Cloudflare Workers AI | matn | `@cf/meta/llama-3.1-8b-instruct-fp8-fast` | `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID` | `verified_free` |
 | Cloudflare Workers AI | rasm | `@cf/black-forest-labs/flux-1-schnell` | `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID` | `verified_free` |
 
-Video, audio va montaj provayderlari hali ulanmagan. Bu bosqichlar ochiq xabar bilan to'xtaydi.
+AI video generatsiyasi provayderi hali ulanmagan. Video bosqichi mavjud rasmlardan `ffmpeg`
+yordamida deterministik Ken Burns harakati sifatida yig'iladi (`DETERMINISTIK`, AI video emas).
+Narratsiya uchun bepul `edge-tts` ishlatiladi; u ishlamasa jim audio qo'shiladi. Montaj ham
+`ffmpeg` bilan deterministik bajariladi.
 
 ## Muhim ogohlantirish
 

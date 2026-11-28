@@ -2,6 +2,24 @@
 
 Barcha muhim o'zgarishlar shu faylda qayd etiladi. Format: Keep a Changelog.
 
+## [0.6.0] - 2026-11-28
+
+### Qo'shildi
+
+- Deterministik video yig'ish: mavjud AI rasmlardan `ffmpeg` Ken Burns kliplari (`kenburns-v1`).
+- Audio bosqichi: bepul `edge-tts` narratsiyasi (uz/ru/en/tr/kk), fallback jim audio.
+- Montaj bosqichi: video va audioni `ffmpeg` bilan `final.mp4` ga birlashtirish.
+- Sifat nazorati: `ffprobe` orqali davomiylik va fayl tekshiruvi.
+- Yakuniy eksport: `final-manifest.json` va tayyor video havolasi.
+- `backend/app/media_tools.py` va `LocalStorage.path_for()`.
+- `Dockerfile.app` ga `ffmpeg` o'rnatish; `edge-tts` dependency.
+
+### O'zgartirildi
+
+- `VIDEO_GENERATION` endi bloklanmaydi: rasm bo'lsa deterministik video yig'iladi va
+  `DETERMINISTIK` deb belgilanadi (AI video emas).
+- `Audio`, `Montaj`, `Sifat nazorati`, `Yakuniy eksport` bosqichlari ishlaydi.
+
 ## [0.5.0] - 2026-11-27
 
 ### Qo'shildi
