@@ -607,6 +607,10 @@ def export_manifest(
         for asset in artifacts_payload["assets"]
         if asset["kind"] == "video" and asset["status"] == "ready"
     ]
+    final_step = next(
+        (step for step in workflow["steps"] if step.stage == "FINAL_EXPORT"), None
+    )
+    final_done = bool(final_step and final_step.status == "completed")
     payload = {
         "format": "uzvision.project_manifest.v1",
         "exported_at": iso(utcnow()),
@@ -636,9 +640,13 @@ def export_manifest(
         ],
         "artifacts": artifacts_payload,
         "render_ready": bool(video_ready),
+        "final_export_completed": final_done,
         "policy": settings.policy_snapshot,
         "note": (
-            "Bu fayl loyiha manifesti, tayyor video emas. render_ready=true bo'lsa ham "
+            "Yakuniy deterministik montaj tayyor (final.mp4). Bu AI video generatsiyasi emas; "
+            "manifest faqat metama'lumot va media havolalarini saqlaydi."
+            if final_done and video_ready
+            else "Bu fayl loyiha manifesti, tayyor video emas. render_ready=true bo'lsa ham "
             "video eksport bosqichi alohida bajarilishi kerak."
         ),
     }

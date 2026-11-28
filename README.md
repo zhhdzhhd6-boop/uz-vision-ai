@@ -191,7 +191,8 @@ python3 -m pytest -q
 ```
 
 Testlar policy gate, autentifikatsiya xavfsizligi, ish oqimi, provayder fallback, fayl yuklash,
-timeline tahrirlash va manifest eksportini qamrab oladi (26 test).
+timeline tahrirlash, manifest eksporti, media yordamchilari va API kalitlarini qamrab oladi
+(40 test).
 
 ## Ma'lum cheklovlar
 
