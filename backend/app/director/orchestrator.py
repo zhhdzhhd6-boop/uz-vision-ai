@@ -51,6 +51,7 @@ from ..providers import ProviderError, ProviderRouter
 from ..providers import offline
 from ..providers.base import extract_json
 from ..services import LocalStorage, iso, notify, utcnow
+from . import media_planner
 from .prompts import build_prompt
 
 logger = logging.getLogger("uzvision.director")
@@ -265,6 +266,24 @@ def _context(db: Session, job: ProductionJob) -> dict[str, Any]:
     return context
 
 
+def _shot_camera(shot: Shot) -> dict:
+    try:
+        parsed = json.loads(shot.camera_json or "{}")
+    except json.JSONDecodeError:
+        return {}
+    return parsed if isinstance(parsed, dict) else {}
+
+
+def _scene_index_for_shot(db: Session, shot: Shot, scenes: list[dict]) -> int:
+    if shot.scene_id:
+        scene = db.get(Scene, shot.scene_id)
+        if scene is not None:
+            return max(int(scene.index or 0), 0)
+    if scenes:
+        return min(int(shot.index), len(scenes) - 1)
+    return 0
+
+
 def _require(data: Any, keys: list[str]) -> dict:
     if not isinstance(data, dict):
         raise ProviderError("Agent JSON obyekt qaytarmadi", error_class="invalid_response")
@@ -272,6 +291,43 @@ def _require(data: Any, keys: list[str]) -> dict:
         if key not in data:
             raise ProviderError(f"Agent javobida '{key}' maydoni yo'q", error_class="invalid_response")
     return data
+
+
+def _ensure_script_complete(
+    db: Session, project: Project, context: dict[str, Any]
+) -> dict[str, Any]:
+    """Guarantee later stages work from a real script, not an empty one.
+
+    If the AI returned a script whose scenes lack descriptions, the honest,
+    deterministic offline script is used instead so images/video still work.
+    The substituted output is clearly labelled as offline.
+    """
+    scenes = list(context.get("SCRIPT_GENERATION", {}).get("scenes") or [])
+    if scenes and media_planner.scenes_have_content(scenes):
+        return context
+
+    logger.warning("script missing scene content; using offline template for media stages")
+    replacement = offline.script(project, context.get("BRIEF_ANALYSIS", {}))
+    _persist_stage(db, project, "SCRIPT_GENERATION", replacement)
+    db.commit()
+    steps = []
+    if project.job:
+        steps = list(
+            db.scalars(
+                select(WorkflowStep).where(
+                    WorkflowStep.job_id == project.job.id,
+                    WorkflowStep.stage == "SCRIPT_GENERATION",
+                )
+            )
+        )
+    for step in steps:
+        step.output_json = json.dumps(replacement, ensure_ascii=False)
+        step.mode = "offline_template_fallback"
+        step.provider = "offline"
+        step.model = "template-v1"
+    db.commit()
+    context["SCRIPT_GENERATION"] = replacement
+    return context
 
 
 def _offline_for(stage: str, project: Project, context: dict[str, Any]) -> dict:
@@ -335,50 +391,109 @@ async def _execute_stage(db: Session, project: Project, stage: str) -> StageOutc
         )
         if not shots:
             raise BlockedStage("Kadr rejasi topilmadi, rasm generatsiyasini boshlab bo'lmaydi.")
+
+        context = _ensure_script_complete(db, project, context)
         brief = context.get("BRIEF_ANALYSIS", {})
-        style = brief.get("visual_style", "")
+        scenes = list(context.get("SCRIPT_GENERATION", {}).get("scenes") or [])
+        characters = list(context.get("CHARACTER_DESIGN", {}).get("characters") or [])
+        storyboard_shots = []
+        for shot in shots:
+            camera = _shot_camera(shot)
+            storyboard_shots.append(
+                {
+                    "index": shot.index,
+                    "scene_index": _scene_index_for_shot(db, shot, scenes),
+                    "description": shot.description,
+                    "shot_type": camera.get("shot_type"),
+                    "camera": camera.get("movement"),
+                }
+            )
+        plans = media_planner.plan_image_prompts(storyboard_shots, scenes, brief, characters)
+        if not plans:
+            plans = [
+                {"shot_index": shot.index, "scene_index": 0, "prompt": shot.description}
+                for shot in shots
+            ]
+        if len(plans) > settings.max_images_per_project:
+            logger.info(
+                "capping images at %s of %s storyboard shots",
+                settings.max_images_per_project,
+                len(plans),
+            )
+            plans = plans[: settings.max_images_per_project]
+
+        db.execute(delete(Asset).where(Asset.project_id == project.id, Asset.kind == "image"))
+        for shot in shots:
+            shot.status = "planned"
+        db.flush()
+
         storage = LocalStorage()
         output_assets: list[dict] = []
-        for shot in shots[:3]:
-            prompt = f"{shot.description}. Visual style: {style}. Cinematic still frame."
-            result = await router.generate_image(prompt, project_id=project.id)
+        last_provider: str | None = None
+        last_model: str | None = None
+        used_images: list[int] = []
+        for plan in plans:
+            shot_index = plan["shot_index"]
+            result = await router.generate_image(plan["prompt"], project_id=project.id)
             if result is None:
                 if not output_assets:
                     raise BlockedStage(
                         "Bepul rasm provayderi javob bermadi (kvota yoki vaqtinchalik xatolik). "
                         "Vazifa to'xtatildi, progress saqlandi."
                     )
+                logger.warning("image generation stopped early at shot %s", shot_index)
                 break
+            last_provider, last_model = result.provider, result.model
             uri, _path = storage.save_bytes(
-                project.id, f"shot-{shot.index:03d}.jpg", result.data
+                project.id, f"shot-{shot_index:03d}.jpg", result.data
             )
             asset = Asset(
                 project_id=project.id,
                 kind="image",
-                name=f"shot-{shot.index:03d}.jpg",
+                name=f"shot-{shot_index:03d}.jpg",
                 uri=uri,
                 mime=result.mime,
                 size_bytes=len(result.data),
                 status="ready",
                 mode=result.mode,
-                meta_json=json.dumps({"shot_index": shot.index, "provider": result.provider}),
+                meta_json=json.dumps(
+                    {
+                        "shot_index": shot_index,
+                        "scene_index": plan.get("scene_index"),
+                        "provider": result.provider,
+                        "prompt": plan["prompt"],
+                    },
+                    ensure_ascii=False,
+                ),
             )
             db.add(asset)
             db.flush()
-            shot.status = "image_ready"
+            for shot in shots:
+                if shot.index == shot_index:
+                    shot.status = "image_ready"
+            used_images.append(shot_index)
             output_assets.append(
-                {"shot_index": shot.index, "asset_id": asset.id, "uri": uri, "mode": result.mode}
+                {
+                    "shot_index": shot_index,
+                    "scene_index": plan.get("scene_index"),
+                    "asset_id": asset.id,
+                    "uri": uri,
+                    "mode": result.mode,
+                }
             )
         db.commit()
         return StageOutcome(
             {
                 "assets": output_assets,
-                "provider": result.provider if output_assets else None,
-                "model": result.model if output_assets else None,
+                "shot_indexes": used_images,
+                "planned_shots": len(plans),
+                "storyboard_shots": len(shots),
+                "provider": last_provider,
+                "model": last_model,
             },
             "real_free_api",
-            result.provider if output_assets else None,
-            result.model if output_assets else None,
+            last_provider,
+            last_model,
             agent_key,
         )
 
@@ -410,6 +525,7 @@ async def _execute_stage(db: Session, project: Project, stage: str) -> StageOutc
                 "Serverda ffmpeg topilmadi. Deterministik video yig'ish uchun ffmpeg kerak."
             )
         width, height = resolution_for(project.aspect_ratio)
+
         by_shot: dict[int, Asset] = {}
         for image in images:
             try:
@@ -419,29 +535,44 @@ async def _execute_stage(db: Session, project: Project, stage: str) -> StageOutc
             index = meta.get("shot_index")
             if isinstance(index, int):
                 by_shot.setdefault(index, image)
-        ordered = [
-            by_shot.get(shot.index, images[position % len(images)])
-            for position, shot in enumerate(shots)
-        ]
+        ordered_images = [
+            by_shot[shot.index] for shot in shots if shot.index in by_shot
+        ] or list(images)
+
+        audio_meta: dict = {}
+        audio = db.scalar(
+            select(Asset)
+            .where(Asset.project_id == project.id, Asset.kind == "audio")
+            .order_by(Asset.created_at.desc())
+        )
+        if audio:
+            try:
+                audio_meta = json.loads(audio.meta_json or "{}")
+            except json.JSONDecodeError:
+                audio_meta = {}
+        segment_durations = list(audio_meta.get("segments") or [])
+
+        if len(segment_durations) == len(ordered_images):
+            durations = [max(float(value), 1.0) for value in segment_durations]
+            source = "audio"
+        else:
+            per_image = max(float(project.target_duration_seconds or 30) / len(ordered_images), 1.5)
+            per_image = min(per_image, 9.0)
+            durations = [per_image] * len(ordered_images)
+            source = "target"
 
         with tempfile.TemporaryDirectory(prefix="uzvision-video-") as tmp:
-            clips: list[str] = []
-            for position, (shot, image) in enumerate(zip(shots, ordered)):
-                duration = max(1.5, min(float(shot.duration_seconds or 3.0), 8.0))
-                clip_path = Path(tmp) / f"clip-{position:03d}.mp4"
-                build_motion_clip(
-                    storage.path_for(image.uri),
-                    clip_path,
-                    duration,
-                    width,
-                    height,
-                    zoom_in=position % 2 == 0,
-                )
-                clips.append(str(clip_path))
-            silent_path = Path(tmp) / "silent.mp4"
-            concat_clips(clips, silent_path)
+            workdir = Path(tmp)
+            clip_paths = media_planner.build_scene_clips(
+                [storage.path_for(image.uri) for image in ordered_images],
+                durations,
+                workdir,
+                width,
+                height,
+            )
+            silent_path = workdir / "motion-cut.mp4"
+            duration_total = media_planner.crossfade_concat(clip_paths, silent_path)
             data = silent_path.read_bytes()
-            duration_total = probe_duration(silent_path)
 
         uri, _path = storage.save_bytes(project.id, "motion-cut.mp4", data)
         asset = Asset(
@@ -460,6 +591,8 @@ async def _execute_stage(db: Session, project: Project, stage: str) -> StageOutc
                     "model": "kenburns-v1",
                     "ai_video": False,
                     "duration_seconds": duration_total,
+                    "duration_source": source,
+                    "scene_durations": [round(value, 2) for value in durations],
                     "note": "AI video emas: mavjud AI rasmlardan deterministik harakatli video.",
                 },
                 ensure_ascii=False,
@@ -472,7 +605,8 @@ async def _execute_stage(db: Session, project: Project, stage: str) -> StageOutc
                 "asset_id": asset.id,
                 "uri": uri,
                 "duration_seconds": duration_total,
-                "shots": len(clips),
+                "shots": len(clip_paths),
+                "duration_source": source,
                 "provider": "internal_ffmpeg",
                 "model": "kenburns-v1",
                 "note": "AI video generatsiyasi emas: rasmlardan deterministik Ken Burns video.",
@@ -485,14 +619,23 @@ async def _execute_stage(db: Session, project: Project, stage: str) -> StageOutc
 
     if stage == "AUDIO_GENERATION":
         storage = LocalStorage()
+        context = _ensure_script_complete(db, project, context)
         scenes = list(
             db.scalars(select(Scene).where(Scene.project_id == project.id).order_by(Scene.index))
         )
-        narration = " ".join(
-            scene.narration.strip() for scene in scenes if (scene.narration or "").strip()
-        ).strip()
+        scene_dicts = [
+            {
+                "narration": scene.narration or "",
+                "description": scene.description or "",
+            }
+            for scene in scenes
+        ]
+        segments = media_planner.plan_narration(scene_dicts, project)
+        narration = media_planner.join_narration(segments)
         if not narration:
             narration = f"{project.title}. {project.idea}".strip()[:1200]
+            segments = [{"scene_index": 0, "text": narration, "chars": len(narration)}]
+
         shots = list(
             db.scalars(select(Shot).where(Shot.project_id == project.id).order_by(Shot.index))
         )
@@ -527,6 +670,7 @@ async def _execute_stage(db: Session, project: Project, stage: str) -> StageOutc
             data = audio_path.read_bytes()
             duration = probe_duration(audio_path)
 
+        segment_plan = media_planner.allocate_scene_durations(segments, duration or total)
         uri, _path = storage.save_bytes(project.id, "narration.mp3", data)
         asset = Asset(
             project_id=project.id,
@@ -544,6 +688,8 @@ async def _execute_stage(db: Session, project: Project, stage: str) -> StageOutc
                     "model": model,
                     "duration_seconds": duration,
                     "voice": voice,
+                    "segments": segment_plan,
+                    "narration_chars": len(narration),
                     "note": (
                         "Bepul edge-tts ovoz sintezi."
                         if mode == "free_tts"
@@ -563,6 +709,7 @@ async def _execute_stage(db: Session, project: Project, stage: str) -> StageOutc
                 "provider": provider,
                 "model": model,
                 "narration_chars": len(narration),
+                "segments": segment_plan,
             },
             mode,
             provider,
@@ -599,11 +746,11 @@ async def _execute_stage(db: Session, project: Project, stage: str) -> StageOutc
             video_path = storage.path_for(video.uri)
             audio_path = storage.path_for(audio.uri) if audio else None
             if audio_path and audio_path.exists():
-                mux_audio(video_path, audio_path, final_path)
+                duration = media_planner.fit_video_to_audio(video_path, audio_path, final_path)
             else:
                 final_path.write_bytes(video_path.read_bytes())
+                duration = probe_duration(final_path)
             data = final_path.read_bytes()
-            duration = probe_duration(final_path)
 
         uri, _path = storage.save_bytes(project.id, "final.mp4", data)
         asset = Asset(

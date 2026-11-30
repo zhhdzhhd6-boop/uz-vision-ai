@@ -2,6 +2,32 @@
 
 Barcha muhim o'zgarishlar shu faylda qayd etiladi. Format: Keep a Changelog.
 
+## [0.8.0] - 2026-11-30
+
+### O'zgartirildi
+
+- Media quvuri qayta ishlab chiqildi: har bir kadr uchun alohida rasm (avvalgi 3 tadan
+  cheklov olib tashlandi, `MAX_IMAGES_PER_PROJECT` bilan boshqariladi, standart 24).
+- Rasm promptlari endi syujet, kadr, uslub va personajlardan boyitib tuziladi
+  (`app/director/media_planner.py`).
+- Narratsiya har bir sahna bo'yicha segmentlanadi va audio davomiyligiga qarab
+  sahna davomiyliklari taqsimlanadi.
+- Video kliplar crossfade bilan birlashtiriladi; montaj oxirida video haqiqiy audio
+  uzunligiga moslanadi (kesilmaydi, cho'ziladi yoki loop qilinadi).
+- `SCRIPT_GENERATION` prompti kuchaytirildi: original senariy, sahnalar soni va
+  davomiyligi, takrorlanmas mazmun talab qilinadi (idea matnini qaytarish emas).
+
+### Qo'shildi
+
+- Bitta provayderning bir nechta modeli bo'lsa, asosiy model ishlamasa keyingi
+  modellar avtomatik sinaladi (`ProviderRouter._model_candidates`).
+
+### Tuzatildi
+
+- SQLite `WAL` va `busy_timeout` yoqildi — fon vazifalari bilan parallel yozuvda
+  "database is locked" xatolari kamaydi.
+- Testlar orasida fon vazifalari tugashi kutiladi (flaky testlar tuzatildi).
+
 ## [0.7.3] - 2026-11-30
 
 ### Qo'shildi

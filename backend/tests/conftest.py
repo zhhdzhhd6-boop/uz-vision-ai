@@ -46,6 +46,22 @@ def _reset_rate_limits():
     main_module._rate_buckets.clear()
 
 
+@pytest.fixture(autouse=True)
+def _drain_background_jobs():
+    """Let any background workflow tasks finish so they don't leak locks into the next test."""
+    import time
+
+    from app.director import orchestrator
+
+    yield
+    deadline = time.time() + 20.0
+    while time.time() < deadline:
+        tasks = [task for task in orchestrator._tasks.values() if not task.done()]
+        if not tasks:
+            break
+        time.sleep(0.1)
+
+
 @pytest.fixture(scope="session")
 def token(client: TestClient) -> str:
     response = client.post("/api/auth/dev-login")

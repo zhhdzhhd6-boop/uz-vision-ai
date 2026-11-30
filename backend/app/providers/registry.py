@@ -213,6 +213,31 @@ def load_user_credentials(db: Session, user_id: str | None) -> dict[str, dict[st
     return values
 
 
+def load_user_model_options(db: Session | None, user_id: str | None) -> dict[str, list[str]]:
+    """Return every detected model per provider so failed models can be retried."""
+    if not db or not user_id:
+        return {}
+    options: dict[str, list[str]] = {}
+    rows = db.scalars(
+        select(ApiCredential).where(
+            ApiCredential.user_id == user_id, ApiCredential.key_name == "api_key"
+        )
+    )
+    for row in rows:
+        if not row.models_json:
+            continue
+        try:
+            parsed = json.loads(row.models_json)
+        except (TypeError, ValueError):
+            continue
+        if not isinstance(parsed, list):
+            continue
+        models = [item for item in parsed if isinstance(item, str) and item]
+        if models:
+            options[row.provider] = models
+    return options
+
+
 def load_user_selected_models(db: Session | None, user_id: str | None) -> dict[str, str]:
     """Return the first (auto-detected) model per built-in provider credential."""
     if not db or not user_id:
@@ -309,6 +334,7 @@ class ProviderRouter:
             )
         ]
         selected_models = load_user_selected_models(db, user_id)
+        self.model_options = load_user_model_options(db, user_id)
         for adapter in self.text_adapters:
             chosen = selected_models.get(adapter.name)
             if chosen:
@@ -379,29 +405,40 @@ class ProviderRouter:
             if decision.denied:
                 errors.append(f"{adapter.name}: {decision.code}")
                 continue
-            try:
-                kwargs = {"system": system} if system else {}
-                text, usage = await adapter.generate_json(prompt, **kwargs)
-                self._record(adapter, "ok", project_id=project_id)
-                return GenerationResult(
-                    text=text,
-                    provider=adapter.name,
-                    model=adapter.model,
-                    mode="real_free_api",
-                    usage=usage,
-                )
-            except ProviderError as exc:
-                error_class = exc.error_class or classify_provider_error(str(exc), exc.status_code)
-                logger.warning("provider %s failed: %s (%s)", adapter.name, exc, error_class)
-                errors.append(f"{adapter.name}: {error_class}")
-                self._record(adapter, "error", f"{error_class}: {exc}", project_id=project_id)
-                if error_class in {"quota_exhausted", "auth_error"}:
-                    continue
-            except Exception as exc:  # network safety net
-                error_class = classify_provider_error(str(exc))
-                logger.warning("provider %s exception: %s", adapter.name, exc)
-                errors.append(f"{adapter.name}: {error_class}")
-                self._record(adapter, "error", str(exc), project_id=project_id)
+            for model in self._model_candidates(adapter):
+                original_model = adapter.model
+                adapter.model = model
+                try:
+                    kwargs = {"system": system} if system else {}
+                    text, usage = await adapter.generate_json(prompt, **kwargs)
+                    self._record(adapter, "ok", project_id=project_id)
+                    return GenerationResult(
+                        text=text,
+                        provider=adapter.name,
+                        model=adapter.model,
+                        mode="real_free_api",
+                        usage=usage,
+                    )
+                except ProviderError as exc:
+                    error_class = exc.error_class or classify_provider_error(
+                        str(exc), exc.status_code
+                    )
+                    logger.warning(
+                        "provider %s model %s failed: %s (%s)",
+                        adapter.name,
+                        model,
+                        exc,
+                        error_class,
+                    )
+                    errors.append(f"{adapter.name}/{model}: {error_class}")
+                    self._record(adapter, "error", f"{error_class}: {exc}", project_id=project_id)
+                except Exception as exc:  # network safety net
+                    error_class = classify_provider_error(str(exc))
+                    logger.warning("provider %s model %s exception: %s", adapter.name, model, exc)
+                    errors.append(f"{adapter.name}/{model}: {error_class}")
+                    self._record(adapter, "error", str(exc), project_id=project_id)
+                finally:
+                    adapter.model = original_model
 
         if not settings.allow_offline_template:
             raise NoEligibleProvider(
@@ -410,6 +447,16 @@ class ProviderRouter:
                 + (f" ({'; '.join(errors)})" if errors else " — API kalitlari sozlanmagan"),
             )
         return None
+
+    def _model_candidates(self, adapter: HttpAdapter) -> list[str]:
+        """Primary model first, then the provider's other detected models (bounded)."""
+        candidates: list[str] = []
+        if adapter.model:
+            candidates.append(adapter.model)
+        for model in self.model_options.get(adapter.name, []):
+            if model and model not in candidates:
+                candidates.append(model)
+        return candidates[:4]
 
     async def generate_image(self, prompt: str, *, project_id: str | None = None) -> ImageResult | None:
         for adapter in self.image_adapters:

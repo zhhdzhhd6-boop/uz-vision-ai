@@ -67,6 +67,9 @@ class Settings(BaseSettings):
 
     provider_timeout_seconds: float = 60.0
     job_max_attempts: int = 2
+    # Upper bound on storyboard images per project (free-tier safety). One image
+    # per shot is generated otherwise.
+    max_images_per_project: int = 24
 
     @property
     def cors_origin_list(self) -> list[str]:

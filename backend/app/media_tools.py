@@ -52,6 +52,11 @@ def _ffmpeg() -> str:
     return binary
 
 
+def run_ffmpeg(args: list[str]) -> None:
+    """Public helper so other modules can run ffmpeg with the shared error handling."""
+    _run([_ffmpeg(), *args])
+
+
 def _run(args: list[str]) -> None:
     try:
         subprocess.run(

@@ -65,3 +65,30 @@ def test_router_reports_no_eligible_provider_when_offline_disabled(monkeypatch):
 def test_extract_json_handles_markdown_fences():
     payload = extract_json('```json\n{"title": "Mars", "scenes": []}\n```')
     assert payload["title"] == "Mars"
+
+
+class ModelSwitchingAdapter(FakeAdapter):
+    def __init__(self, name: str, failing_models: set[str]) -> None:
+        super().__init__(name)
+        self.failing_models = failing_models
+        self.model = "primary-model"
+        self.tried: list[str] = []
+
+    async def generate_json(self, prompt: str, system: str | None = None):
+        self.tried.append(self.model)
+        if self.model in self.failing_models:
+            raise ProviderError("model unavailable", status_code=404, error_class="provider_error")
+        return '{"scenes": [{"title": "ok"}]}', {"tokens": 1}
+
+
+def test_router_tries_other_models_within_same_provider():
+    adapter = ModelSwitchingAdapter("groq", {"primary-model"})
+    router = ProviderRouter(db=None)
+    router.text_adapters = [adapter]
+    router.model_options = {"groq": ["primary-model", "backup-model"]}
+    result = asyncio.run(router.generate_text("hello"))
+    assert result is not None
+    assert result.provider == "groq"
+    assert result.model == "backup-model"
+    assert adapter.tried == ["primary-model", "backup-model"]
+    assert adapter.model == "primary-model"
