@@ -214,6 +214,7 @@ class ApiCredential(Base, TimestampMixin):
     key_name: Mapped[str] = mapped_column(String(32), default="api_key")
     encrypted_value: Mapped[str] = mapped_column(Text)
     masked_value: Mapped[str] = mapped_column(String(120), default="")
+    models_json: Mapped[str] = mapped_column(Text, default="")
     note: Mapped[str] = mapped_column(Text, default="")
 
 

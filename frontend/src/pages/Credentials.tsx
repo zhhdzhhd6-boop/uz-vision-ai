@@ -154,6 +154,20 @@ export default function Credentials() {
     }
   };
 
+  const changePrimaryModel = async (provider: string, model: string) => {
+    setBusy(`primary:${provider}`);
+    setMessage(null);
+    try {
+      await api.setPrimaryModel(provider, model);
+      setMessage({ tone: "ok", text: `${provider}: asosiy model ${model} ga o'zgartirildi.` });
+      reloadAll();
+    } catch (err) {
+      setMessage({ tone: "error", text: err instanceof Error ? err.message : "Modelni o'zgartirib bo'lmadi" });
+    } finally {
+      setBusy(null);
+    }
+  };
+
   const changeCustomModel = async (provider: Provider, model: string) => {
     setBusy(`custom:model:${provider.id}`);
     setMessage(null);
@@ -539,6 +553,9 @@ export default function Credentials() {
       <div className="grid gap-4 lg:grid-cols-2">
         {PROVIDERS.map((provider) => {
           const saved = list.filter((item) => item.provider === provider.name);
+          const registered = (providers.data ?? []).find((item) => item.name === provider.name);
+          const modelIds = (registered?.models ?? []).map((model) => model.model_id);
+          const primaryModel = modelIds[0] ?? "";
           return (
             <section key={provider.name} className="panel panel-pad">
               <div className="flex flex-wrap items-start justify-between gap-2">
@@ -618,6 +635,23 @@ export default function Credentials() {
                 <p className="mt-2 text-[10px] text-slate-600">
                   Saqlangan: {formatDate(saved[0]?.updated_at)} · {saved[0]?.note || "izoh yo'q"}
                 </p>
+              )}
+              {isSaved(provider.name, "api_key") && modelIds.length > 1 && (
+                <div className="mt-2">
+                  <label className="text-[10px] font-medium text-slate-400">Asosiy model</label>
+                  <select
+                    className="input mt-1 text-[11px]"
+                    value={primaryModel}
+                    onChange={(event) => changePrimaryModel(provider.name, event.target.value)}
+                    disabled={busy === `primary:${provider.name}`}
+                  >
+                    {modelIds.map((modelId) => (
+                      <option key={modelId} value={modelId}>
+                        {modelId}
+                      </option>
+                    ))}
+                  </select>
+                </div>
               )}
               <input
                 className="input mt-2 text-[11px]"

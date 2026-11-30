@@ -44,6 +44,7 @@ from ..schemas import (
     CredentialUpsert,
     NotificationOut,
     PolicyOut,
+    PrimaryModelUpdate,
     ProviderDetectIn,
     ProviderDetectOut,
     ProviderEnabledUpdate,
@@ -117,10 +118,27 @@ def list_providers(
     user: User = Depends(get_current_user),
 ) -> list[ProviderOut]:
     configured = _configured_names(user, db)
+    stored_models = _stored_credential_models(user, db)
     items: list[ProviderOut] = []
     for provider in db.scalars(select(Provider).order_by(Provider.category, Provider.name)):
         out = ProviderOut.model_validate(provider)
         out.configured = provider.name in configured
+        extra = stored_models.get(provider.name)
+        if extra:
+            known = {model.model_id for model in out.models}
+            for model_id in extra:
+                if model_id in known:
+                    continue
+                out.models.append(
+                    ProviderModelOut(
+                        model_id=model_id,
+                        modality=classify_model(model_id, provider.category),
+                        cost_class="free",
+                        context_window=None,
+                        notes="Provayder /models ro'yxatidan avtomatik aniqlangan.",
+                        enabled=True,
+                    )
+                )
         items.append(out)
     for row in db.scalars(
         select(UserProvider)
@@ -273,7 +291,13 @@ async def test_custom_provider(
 
 
 def _upsert_builtin_credential(
-    db: Session, user: User, provider: str, key_name: str, value: str, note: str
+    db: Session,
+    user: User,
+    provider: str,
+    key_name: str,
+    value: str,
+    note: str,
+    models: list[str] | None = None,
 ) -> ApiCredential:
     row = db.scalar(
         select(ApiCredential).where(
@@ -288,6 +312,8 @@ def _upsert_builtin_credential(
     row.encrypted_value = encrypt_secret(value)
     row.masked_value = mask_secret(value)
     row.note = note[:500]
+    if models is not None:
+        row.models_json = json.dumps(models[:500])
     return row
 
 
@@ -308,7 +334,7 @@ def _upsert_custom_from_detect(
     row.model = result["model"]
     row.modality = result["modality"]
     row.encrypted_key = encrypt_secret(api_key)
-    row.models_json = json.dumps(result.get("models", [])[:100])
+    row.models_json = json.dumps(result.get("models", [])[:500])
     row.enabled = True
     row.note = note[:500]
     return row
@@ -338,8 +364,17 @@ async def auto_connect_provider(
             result["saved"] = False
             result["configured"] = False
             return ProviderDetectOut(**result)
+        detected = [result["model"]] + [
+            model for model in result.get("models", []) if model != result["model"]
+        ]
         _upsert_builtin_credential(
-            db, user, provider, "api_key", payload.api_key.strip(), "avtomatik aniqlandi"
+            db,
+            user,
+            provider,
+            "api_key",
+            payload.api_key.strip(),
+            "avtomatik aniqlandi",
+            models=[model for model in detected if model],
         )
         if provider == "cloudflare":
             _upsert_builtin_credential(
@@ -376,6 +411,25 @@ async def auto_connect_provider(
     return ProviderDetectOut(**result)
 
 
+def _stored_credential_models(user: User, db: Session) -> dict[str, list[str]]:
+    result: dict[str, list[str]] = {}
+    rows = db.scalars(
+        select(ApiCredential).where(
+            ApiCredential.user_id == user.id, ApiCredential.key_name == "api_key"
+        )
+    )
+    for row in rows:
+        if not row.models_json:
+            continue
+        try:
+            parsed = json.loads(row.models_json)
+        except (TypeError, ValueError):
+            continue
+        if isinstance(parsed, list):
+            result[row.provider] = [str(item) for item in parsed if isinstance(item, str) and item]
+    return result
+
+
 def _custom_models(row: UserProvider) -> list[str]:
     models: list[str] = []
     if row.models_json:
@@ -409,7 +463,7 @@ def _custom_provider_out(row: UserProvider) -> ProviderOut:
         models=[
             ProviderModelOut(
                 model_id=model_id,
-                modality=row.modality if model_id == row.model else "text",
+                modality=classify_model(model_id, row.modality),
                 cost_class="free",
                 context_window=None,
                 notes="Foydalanuvchi tomonidan bepul deb belgilangan.",
@@ -662,6 +716,46 @@ async def test_credential(
         ok=True,
         detail=f"Ulanish muvaffaqiyatli. Javob: {result.get('sample', '')[:120]}",
     )
+
+
+@router.patch("/credentials/{provider}/model")
+def set_primary_model(
+    provider: str,
+    payload: PrimaryModelUpdate,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+) -> dict:
+    """Pick the preferred model for a built-in provider from its detected list."""
+    normalized = normalize_provider(provider)
+    if not is_known_provider(normalized):
+        raise HTTPException(status_code=400, detail="Provayder topilmadi")
+    row = db.scalar(
+        select(ApiCredential).where(
+            ApiCredential.user_id == user.id,
+            ApiCredential.provider == normalized,
+            ApiCredential.key_name == "api_key",
+        )
+    )
+    if not row or not row.models_json:
+        raise HTTPException(status_code=404, detail="Bu provayder uchun model ro'yxati yo'q")
+    try:
+        parsed = json.loads(row.models_json)
+    except (TypeError, ValueError):
+        parsed = []
+    models = [str(item) for item in parsed if isinstance(item, str) and item]
+    if payload.model not in models:
+        raise HTTPException(status_code=422, detail="Model ro'yxatda yo'q")
+    reordered = [payload.model] + [model for model in models if model != payload.model]
+    row.models_json = json.dumps(reordered[:500])
+    audit(
+        db,
+        user_id=user.id,
+        action="credential.primary_model",
+        target=normalized,
+        detail={"model": payload.model},
+    )
+    db.commit()
+    return {"provider": normalized, "model": payload.model}
 
 
 @router.get("/admin/overview")

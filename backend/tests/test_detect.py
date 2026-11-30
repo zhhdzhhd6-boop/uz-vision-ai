@@ -121,6 +121,28 @@ def test_auto_connect_detects_builtin_and_saves(client, auth, monkeypatch):
     assert any(item["provider"] == "groq" for item in credentials)
     assert "gsk_test_1234567890" not in response.text
 
+    listed = client.get("/api/providers", headers=auth).json()
+    groq = next(item for item in listed if item["name"] == "groq")
+    assert groq["configured"] is True
+    model_ids = [model["model_id"] for model in groq["models"]]
+    assert "openai/gpt-oss-120b" in model_ids
+    assert "whisper-large-v3" in model_ids
+
+    switched = client.patch(
+        "/api/credentials/groq/model",
+        json={"model": "whisper-large-v3"},
+        headers=auth,
+    )
+    assert switched.status_code == 200, switched.text
+    assert switched.json()["model"] == "whisper-large-v3"
+
+    rejected = client.patch(
+        "/api/credentials/groq/model",
+        json={"model": "not-in-list"},
+        headers=auth,
+    )
+    assert rejected.status_code == 422
+
 
 def test_auto_connect_creates_custom_provider(client, auth, monkeypatch):
     _patch_models(

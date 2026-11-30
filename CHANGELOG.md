@@ -2,6 +2,19 @@
 
 Barcha muhim o'zgarishlar shu faylda qayd etiladi. Format: Keep a Changelog.
 
+## [0.7.2] - 2026-11-30
+
+### Qo'shildi
+
+- Tayyor provayderlar (Groq, Gemini, OpenRouter, Cloudflare) uchun ham aniqlangan modellar
+  ro'yxati saqlanadi va "API kalitlar" sahifasida `Asosiy model` sifatida tanlanadi.
+- `PATCH /api/credentials/{provider}/model` — aniqlangan ro'yxatdan asosiy modelni tanlash.
+- Tanlangan model `ProviderRouter` da tayyor adapter modelini almashtiradi.
+
+### O'zgartirildi
+
+- Custom provayder 500 tagacha modelni saqlaydi; model modalitysi har biri uchun alohida aniqlanadi.
+
 ## [0.7.1] - 2026-11-30
 
 ### Tuzatildi

@@ -66,6 +66,7 @@ def _migrate_sqlite_additions() -> None:
         "api_credentials": {
             "key_name": "VARCHAR(32) DEFAULT 'api_key'",
             "masked_value": "VARCHAR(120) DEFAULT ''",
+            "models_json": "TEXT DEFAULT ''",
             "note": "TEXT DEFAULT ''",
             "updated_at": "DATETIME",
         },

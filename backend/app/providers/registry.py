@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import logging
 from datetime import datetime, timezone
 
@@ -212,6 +213,30 @@ def load_user_credentials(db: Session, user_id: str | None) -> dict[str, dict[st
     return values
 
 
+def load_user_selected_models(db: Session | None, user_id: str | None) -> dict[str, str]:
+    """Return the first (auto-detected) model per built-in provider credential."""
+    if not db or not user_id:
+        return {}
+    selected: dict[str, str] = {}
+    rows = db.scalars(
+        select(ApiCredential).where(
+            ApiCredential.user_id == user_id, ApiCredential.key_name == "api_key"
+        )
+    )
+    for row in rows:
+        if not row.models_json:
+            continue
+        try:
+            parsed = json.loads(row.models_json)
+        except (TypeError, ValueError):
+            continue
+        if isinstance(parsed, list):
+            picked = next((item for item in parsed if isinstance(item, str) and item), None)
+            if picked:
+                selected[row.provider] = picked
+    return selected
+
+
 def load_user_providers(db: Session | None, user_id: str | None) -> list[dict]:
     """Return enabled custom providers for a user with decrypted keys."""
     if not db or not user_id:
@@ -283,6 +308,11 @@ class ProviderRouter:
                 _adapter_kwargs("cloudflare", credentials).get("account_id"),
             )
         ]
+        selected_models = load_user_selected_models(db, user_id)
+        for adapter in self.text_adapters:
+            chosen = selected_models.get(adapter.name)
+            if chosen:
+                adapter.model = chosen
         for provider in load_user_providers(db, user_id):
             self.text_adapters.append(
                 OpenAICompatibleAdapter(

@@ -162,6 +162,11 @@ export const api = {
       body: JSON.stringify({ provider, key_name: keyName, value, note }),
     }),
   deleteCredential: (id: string) => request<void>(`/credentials/${id}`, { method: "DELETE" }),
+  setPrimaryModel: (provider: string, model: string) =>
+    request<{ provider: string; model: string }>(`/credentials/${provider}/model`, {
+      method: "PATCH",
+      body: JSON.stringify({ model }),
+    }),
   testCredential: (provider: string) =>
     request<{ provider: string; ok: boolean; detail: string }>(`/credentials/${provider}/test`, { method: "POST" }),
 

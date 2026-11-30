@@ -200,6 +200,10 @@ class UserProviderUpdate(BaseModel):
     enabled: bool | None = None
 
 
+class PrimaryModelUpdate(BaseModel):
+    model: str = Field(min_length=1, max_length=200)
+
+
 class ProviderDetectIn(BaseModel):
     base_url: str = Field(min_length=8, max_length=500)
     api_key: str = Field(default="", max_length=400)

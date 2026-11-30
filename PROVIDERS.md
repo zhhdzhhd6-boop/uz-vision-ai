@@ -124,3 +124,7 @@ URL hosti bo'yicha tizim provayderni o'zi aniqlaydi va `/models` orqali kalitni 
 Aniqlash natijasi `models_by_modality` maydonida matn/rasm/audio bo'yicha guruhlanadi. Custom
 provayder topilgan barcha modellarni saqlaydi va "API kalitlar" sahifasida asosiy modelni
 ro'yxatdan tanlash mumkin.
+
+Aniqlangan modellar tayyor provayderlar uchun ham saqlanadi. "API kalitlar" sahifasida
+`Asosiy model` ro'yxatidan tanlash mumkin (`PATCH /api/credentials/{provider}/model`); tanlangan
+model `ProviderRouter` da adapter modelini almashtiradi.
