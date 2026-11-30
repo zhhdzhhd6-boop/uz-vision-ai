@@ -199,6 +199,7 @@ export interface ProviderDetection {
   model: string;
   modality: string;
   models: string[];
+  models_by_modality: Record<string, string[]>;
   key_valid: boolean;
   saved: boolean;
   kind: "builtin" | "custom" | "none";

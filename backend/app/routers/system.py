@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -35,7 +36,7 @@ from ..models import (
 )
 from ..providers import ProviderRouter
 from ..providers.adapters import OpenAICompatibleAdapter
-from ..providers.detect import detect_provider
+from ..providers.detect import classify_model, detect_provider
 from ..credential_store import decrypt_secret
 from ..schemas import (
     CredentialOut,
@@ -69,6 +70,7 @@ def list_custom_providers(
     user: User = Depends(get_current_user),
 ) -> list[ProviderOut]:
     """Built-in registry entries plus this user's custom providers."""
+    configured = _configured_names(user, db)
     items: list[ProviderOut] = []
     for provider in db.scalars(select(Provider).order_by(Provider.category, Provider.name)):
         out = ProviderOut.model_validate(provider)
@@ -168,6 +170,7 @@ def create_custom_provider(
         model=payload.model.strip(),
         modality=payload.modality.strip() or "text",
         encrypted_key=encrypt_secret(payload.api_key.strip()) if payload.api_key.strip() else "",
+        models_json="",
         enabled=True,
         note=payload.note[:500],
     )
@@ -203,6 +206,8 @@ def update_custom_provider(
         row.display_name = payload.display_name[:160]
     if payload.model is not None:
         row.model = payload.model.strip()[:200]
+        if payload.modality is None:
+            row.modality = classify_model(row.model, row.modality or "text")
     if payload.modality is not None:
         row.modality = payload.modality.strip()[:32] or "text"
     if payload.note is not None:
@@ -303,6 +308,7 @@ def _upsert_custom_from_detect(
     row.model = result["model"]
     row.modality = result["modality"]
     row.encrypted_key = encrypt_secret(api_key)
+    row.models_json = json.dumps(result.get("models", [])[:100])
     row.enabled = True
     row.note = note[:500]
     return row
@@ -370,7 +376,22 @@ async def auto_connect_provider(
     return ProviderDetectOut(**result)
 
 
+def _custom_models(row: UserProvider) -> list[str]:
+    models: list[str] = []
+    if row.models_json:
+        try:
+            parsed = json.loads(row.models_json)
+        except (TypeError, ValueError):
+            parsed = []
+        if isinstance(parsed, list):
+            models = [str(item) for item in parsed if isinstance(item, str) and item]
+    if row.model and row.model not in models:
+        models.insert(0, row.model)
+    return models
+
+
 def _custom_provider_out(row: UserProvider) -> ProviderOut:
+    models = _custom_models(row)
     return ProviderOut(
         id=row.id,
         name=row.id,
@@ -387,13 +408,14 @@ def _custom_provider_out(row: UserProvider) -> ProviderOut:
         configured=bool(row.encrypted_key),
         models=[
             ProviderModelOut(
-                model_id=row.model,
-                modality=row.modality,
+                model_id=model_id,
+                modality=row.modality if model_id == row.model else "text",
                 cost_class="free",
                 context_window=None,
                 notes="Foydalanuvchi tomonidan bepul deb belgilangan.",
                 enabled=True,
             )
+            for model_id in models
         ],
     )
 

@@ -88,6 +88,10 @@ _IMAGE_HINTS = (
     "diffusion",
     "text-to-image",
     "imagegen",
+    "gpt-image",
+    "seedream",
+    "recraft",
+    "ideogram",
 )
 _AUDIO_HINTS = ("whisper", "tts", "speech", "audio-", "-audio", "voice")
 _NON_CHAT_HINTS = (
@@ -168,6 +172,13 @@ def slug_for(url: str) -> str:
     return f"custom-{label}"[:70] + f"-{digest}"
 
 
+def group_models(models: list[str], modality_hint: str = "text") -> dict[str, list[str]]:
+    grouped: dict[str, list[str]] = {"text": [], "image": [], "audio": []}
+    for model in models:
+        grouped.setdefault(classify_model(model, modality_hint), []).append(model)
+    return {key: value for key, value in grouped.items() if value}
+
+
 def display_for_host(host: str) -> str:
     if host in FRIENDLY_HOSTS:
         return FRIENDLY_HOSTS[host]
@@ -239,6 +250,7 @@ async def detect_provider(
 
     result: dict = {
         "known": bool(known),
+        "models_by_modality": {},
         "provider": "",
         "display_name": "",
         "base_url": normalized,
@@ -279,6 +291,7 @@ async def detect_provider(
             result["key_valid"] = True
             result["model"] = "@cf/meta/llama-3.1-8b-instruct-fp8-fast"
             result["models"] = [result["model"]]
+            result["models_by_modality"] = {"text": [result["model"]]}
             if not account_id:
                 result["requires"] = ["account_id"]
                 result["detail"] = (
@@ -305,7 +318,15 @@ async def detect_provider(
 
         result["key_valid"] = status == "ok"
         result["models"] = models
+        result["models_by_modality"] = group_models(models, "text")
         result["model"] = pick_model(models, "text", prefer_free=prefer_free) or ""
+        if not result["model"]:
+            for modality in ("image", "audio"):
+                candidates = result["models_by_modality"].get(modality)
+                if candidates:
+                    result["model"] = candidates[0]
+                    result["modality"] = modality
+                    break
         result["detail"] = (
             f"{known['display_name']} aniqlandi."
             if result["model"]
@@ -335,7 +356,16 @@ async def detect_provider(
 
     result["key_valid"] = True
     result["models"] = models
+    grouped = group_models(models, result["modality"])
+    result["models_by_modality"] = grouped
     model = pick_model(models, result["modality"])
+    if not model:
+        for modality in ("text", "image", "audio"):
+            candidates = grouped.get(modality)
+            if candidates:
+                result["modality"] = modality
+                model = candidates[0]
+                break
     if not model:
         result["detail"] = "Kalit to'g'ri, lekin mos model topilmadi. Modelni qo'lda kiriting."
         return result

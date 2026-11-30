@@ -6,6 +6,7 @@ from app.providers.detect import (
     classify_model,
     display_for_host,
     extract_cloudflare_account,
+    group_models,
     host_of,
     normalize_base_url,
     pick_model,
@@ -52,6 +53,16 @@ def test_pick_model_prefers_chat_and_free():
 
     free_models = ["paid/model", "free/model:free"]
     assert pick_model(free_models, "text", prefer_free=True) == "free/model:free"
+
+
+def test_group_models_splits_modalities():
+    grouped = group_models(
+        ["llama-3.1-8b", "flux-schnell", "whisper-large-v3", "gpt-image-1"]
+    )
+    assert grouped["text"] == ["llama-3.1-8b"]
+    assert "flux-schnell" in grouped["image"]
+    assert "gpt-image-1" in grouped["image"]
+    assert grouped["audio"] == ["whisper-large-v3"]
 
 
 def test_pick_model_empty_returns_blank():
@@ -134,7 +145,18 @@ def test_auto_connect_creates_custom_provider(client, auth, monkeypatch):
     assert body["model"] == "deepseek-chat"
 
     providers = client.get("/api/providers", headers=auth).json()
-    assert any(item["category"] == "custom" and item["base_url"] == "https://api.deepseek.com/v1" for item in providers)
+    custom = next(
+        (item for item in providers if item["category"] == "custom" and item["base_url"] == "https://api.deepseek.com/v1"),
+        None,
+    )
+    assert custom is not None
+    model_ids = [model["model_id"] for model in custom["models"]]
+    assert "deepseek-chat" in model_ids
+    assert "text-embedding-3" in model_ids
+
+    listed = client.get("/api/providers/custom", headers=auth)
+    assert listed.status_code == 200, listed.text
+    assert any(item["category"] == "custom" and item["base_url"] == "https://api.deepseek.com/v1" for item in listed.json())
 
 
 def test_auto_connect_rejects_bad_key_without_saving(client, auth, monkeypatch):

@@ -154,6 +154,20 @@ export default function Credentials() {
     }
   };
 
+  const changeCustomModel = async (provider: Provider, model: string) => {
+    setBusy(`custom:model:${provider.id}`);
+    setMessage(null);
+    try {
+      await api.updateCustomProvider(provider.id, { model });
+      setMessage({ tone: "ok", text: `${provider.display_name}: asosiy model ${model} ga o'zgartirildi.` });
+      reloadAll();
+    } catch (err) {
+      setMessage({ tone: "error", text: err instanceof Error ? err.message : "Modelni o'zgartirib bo'lmadi" });
+    } finally {
+      setBusy(null);
+    }
+  };
+
   const toggleCustom = async (provider: Provider) => {
     setBusy(`custom:toggle:${provider.id}`);
     try {
@@ -356,7 +370,17 @@ export default function Credentials() {
               </div>
               <div className="flex justify-between gap-3 sm:col-span-2">
                 <dt className="text-slate-500">Modelllar</dt>
-                <dd className="text-right text-slate-300">{detection.models.length} ta</dd>
+                <dd className="text-right text-slate-300">
+                  {detection.models.length} ta
+                  {Object.keys(detection.models_by_modality ?? {}).length > 0 && (
+                    <span className="text-slate-500">
+                      {" · "}
+                      {Object.entries(detection.models_by_modality)
+                        .map(([modality, models]) => `${modality}: ${models.length}`)
+                        .join(", ")}
+                    </span>
+                  )}
+                </dd>
               </div>
             </dl>
           </div>
@@ -457,8 +481,27 @@ export default function Credentials() {
                 <div className="min-w-0 flex-1">
                   <p className="truncate text-xs font-medium text-slate-200">{provider.display_name}</p>
                   <p className="truncate text-[10px] text-slate-500">
-                    {provider.base_url} · {provider.models[0]?.model_id ?? "model yo'q"}
+                    {provider.base_url} · {provider.models.length} ta model
                   </p>
+                  {provider.models.length > 1 ? (
+                    <select
+                      className="input mt-1 max-w-full text-[11px]"
+                      value={provider.models[0]?.model_id ?? ""}
+                      onChange={(event) => changeCustomModel(provider, event.target.value)}
+                      disabled={busy === `custom:model:${provider.id}`}
+                      title="Asosiy modelni tanlash"
+                    >
+                      {provider.models.map((model) => (
+                        <option key={model.model_id} value={model.model_id}>
+                          {model.model_id}
+                        </option>
+                      ))}
+                    </select>
+                  ) : (
+                    <p className="mono truncate text-[10px] text-slate-400">
+                      {provider.models[0]?.model_id ?? "model yo'q"}
+                    </p>
+                  )}
                 </div>
                 <span className={`text-[10px] uppercase ${provider.enabled ? "text-mint" : "text-slate-500"}`}>
                   {provider.enabled ? "yoqilgan" : "o'chirilgan"}

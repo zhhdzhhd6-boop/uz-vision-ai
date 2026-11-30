@@ -216,6 +216,7 @@ class ProviderDetectOut(BaseModel):
     model: str
     modality: str
     models: list[str] = []
+    models_by_modality: dict[str, list[str]] = {}
     key_valid: bool
     saved: bool
     kind: str

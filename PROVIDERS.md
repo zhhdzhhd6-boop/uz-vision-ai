@@ -120,3 +120,7 @@ URL hosti bo'yicha tizim provayderni o'zi aniqlaydi va `/models` orqali kalitni 
   javobda `requires: ["account_id"]` qaytadi va kalit saqlanmaydi.
 - Kalit rad etilsa (401/403) hech narsa saqlanmaydi; javobda `key_valid=false` bo'ladi.
 - Kalit qiymati hech qachon javobga yoki logga chiqmaydi.
+
+Aniqlash natijasi `models_by_modality` maydonida matn/rasm/audio bo'yicha guruhlanadi. Custom
+provayder topilgan barcha modellarni saqlaydi va "API kalitlar" sahifasida asosiy modelni
+ro'yxatdan tanlash mumkin.

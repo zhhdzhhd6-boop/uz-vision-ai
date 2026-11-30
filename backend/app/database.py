@@ -73,6 +73,7 @@ def _migrate_sqlite_additions() -> None:
             "display_name": "VARCHAR(160) DEFAULT ''",
             "modality": "VARCHAR(32) DEFAULT 'text'",
             "encrypted_key": "TEXT DEFAULT ''",
+            "models_json": "TEXT DEFAULT ''",
             "enabled": "BOOLEAN DEFAULT 1",
             "note": "TEXT DEFAULT ''",
         },

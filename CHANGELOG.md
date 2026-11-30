@@ -2,6 +2,21 @@
 
 Barcha muhim o'zgarishlar shu faylda qayd etiladi. Format: Keep a Changelog.
 
+## [0.7.1] - 2026-11-30
+
+### Tuzatildi
+
+- `GET /api/providers/custom` dagi `NameError` (aniqlanmagan `configured` o'zgaruvchisi) tuzatildi.
+- Custom provayder endi aniqlanganda topilgan barcha modellarni saqlaydi (`models_json`) va
+  ro'yxatda ko'rsatadi; avval faqat bitta model ko'rinardi.
+- Custom provayder uchun modelni ro'yxatdan tanlash imkoniyati qo'shildi (asosiy model).
+- Model o'zgarganda modality avtomatik qayta aniqlanadi.
+
+### Qo'shildi
+
+- Aniqlash natijasida modellar modality bo'yicha guruhlanadi (`models_by_modality`):
+  matn/rasm/audio. Faqat matn bo'lmasa, rasm yoki audio model ham tanlanadi.
+
 ## [0.7.0] - 2026-11-30
 
 ### Qo'shildi

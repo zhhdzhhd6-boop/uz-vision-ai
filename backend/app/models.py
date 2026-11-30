@@ -234,6 +234,7 @@ class UserProvider(Base, TimestampMixin):
     model: Mapped[str] = mapped_column(String(200))
     modality: Mapped[str] = mapped_column(String(32), default="text")
     encrypted_key: Mapped[str] = mapped_column(Text, default="")
+    models_json: Mapped[str] = mapped_column(Text, default="")
     enabled: Mapped[bool] = mapped_column(Boolean, default=True)
     note: Mapped[str] = mapped_column(Text, default="")
 
