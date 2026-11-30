@@ -2,6 +2,14 @@
 
 Barcha muhim o'zgarishlar shu faylda qayd etiladi. Format: Keep a Changelog.
 
+## [0.7.3] - 2026-11-30
+
+### Qo'shildi
+
+- `POST /api/providers/custom/{id}/refresh` — mavjud custom endpoint model ro'yxatini qayta
+  tekshiradi va to'liq katalogni saqlaydi (eski bitta-model yozuvlari uchun).
+- "API kalitlar" sahifasida custom provayder yonida "Modellar" tugmasi.
+
 ## [0.7.2] - 2026-11-30
 
 ### Qo'shildi

@@ -197,6 +197,8 @@ export const api = {
     payload: { enabled?: boolean; model?: string; base_url?: string; api_key?: string; note?: string; display_name?: string },
   ) => request<Provider>(`/providers/custom/${id}`, { method: "PATCH", body: JSON.stringify(payload) }),
   deleteCustomProvider: (id: string) => request<void>(`/providers/custom/${id}`, { method: "DELETE" }),
+  refreshCustomProvider: (id: string) =>
+    request<Provider>(`/providers/custom/${id}/refresh`, { method: "POST" }),
   testCustomProvider: (id: string) =>
     request<{ provider: string; ok: boolean; detail: string }>(`/providers/custom/${id}/test`, { method: "POST" }),
 

@@ -201,6 +201,27 @@ def test_auto_connect_rejects_bad_key_without_saving(client, auth, monkeypatch):
     assert not any(item["category"] == "custom" and item["base_url"] == "https://badhost.example.com/v1" for item in providers)
 
 
+def test_custom_refresh_reloads_models(client, auth, monkeypatch):
+    _patch_models(monkeypatch, 200, {"data": [{"id": "deepseek-chat"}]})
+    created = client.post(
+        "/api/providers/auto-connect",
+        json={"base_url": "https://api.deepseek.com/v1", "api_key": "sk-test-1234567890", "save": True},
+        headers=auth,
+    ).json()
+    provider_id = next(
+        item["id"]
+        for item in client.get("/api/providers", headers=auth).json()
+        if item["base_url"] == "https://api.deepseek.com/v1"
+    )
+
+    _patch_models(monkeypatch, 200, {"data": [{"id": "deepseek-chat"}, {"id": "deepseek-reasoner"}]})
+    refreshed = client.post(f"/api/providers/custom/{provider_id}/refresh", headers=auth)
+    assert refreshed.status_code == 200, refreshed.text
+    model_ids = [model["model_id"] for model in refreshed.json()["models"]]
+    assert "deepseek-reasoner" in model_ids
+    assert created["saved"] is True
+
+
 def test_auto_connect_cloudflare_requires_account_id(client, auth):
     response = client.post(
         "/api/providers/auto-connect",

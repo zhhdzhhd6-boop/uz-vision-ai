@@ -154,6 +154,20 @@ export default function Credentials() {
     }
   };
 
+  const refreshCustomModels = async (provider: Provider) => {
+    setBusy(`custom:refresh:${provider.id}`);
+    setMessage(null);
+    try {
+      await api.refreshCustomProvider(provider.id);
+      setMessage({ tone: "ok", text: `${provider.display_name}: model ro'yxati yangilandi.` });
+      reloadAll();
+    } catch (err) {
+      setMessage({ tone: "error", text: err instanceof Error ? err.message : "Modellarni yangilab bo'lmadi" });
+    } finally {
+      setBusy(null);
+    }
+  };
+
   const changePrimaryModel = async (provider: string, model: string) => {
     setBusy(`primary:${provider}`);
     setMessage(null);
@@ -528,6 +542,15 @@ export default function Credentials() {
                 >
                   <Icon name="refresh" size={12} />
                   Tekshirish
+                </button>
+                <button
+                  className="btn !px-2.5 !py-1 text-[11px]"
+                  onClick={() => refreshCustomModels(provider)}
+                  disabled={busy === `custom:refresh:${provider.id}` || !provider.configured}
+                  title={provider.configured ? "Model ro'yxatini yangilash" : "Avval API kalit kiriting"}
+                >
+                  <Icon name="refresh" size={12} />
+                  {busy === `custom:refresh:${provider.id}` ? "..." : "Modellar"}
                 </button>
                 <button
                   className="btn !px-2.5 !py-1 text-[11px]"

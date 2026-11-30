@@ -238,6 +238,11 @@ async def _probe_gemini_models(base_url: str, api_key: str) -> tuple[list[str], 
     return models, "ok"
 
 
+async def probe_openai_models(base_url: str, api_key: str) -> tuple[list[str], str]:
+    """Public wrapper used to refresh an existing endpoint's model catalogue."""
+    return await _probe_openai_models(normalize_base_url(base_url), api_key)
+
+
 async def detect_provider(
     base_url: str,
     api_key: str,

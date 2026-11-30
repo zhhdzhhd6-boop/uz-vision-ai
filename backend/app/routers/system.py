@@ -36,7 +36,7 @@ from ..models import (
 )
 from ..providers import ProviderRouter
 from ..providers.adapters import OpenAICompatibleAdapter
-from ..providers.detect import classify_model, detect_provider
+from ..providers.detect import classify_model, detect_provider, pick_model, probe_openai_models
 from ..credential_store import decrypt_secret
 from ..schemas import (
     CredentialOut,
@@ -240,6 +240,44 @@ def update_custom_provider(
         action="provider.custom.update",
         target=row.name,
         detail={"enabled": row.enabled},
+    )
+    db.commit()
+    db.refresh(row)
+    return _custom_provider_out(row)
+
+
+@router.post("/providers/custom/{provider_id}/refresh", response_model=ProviderOut)
+async def refresh_custom_models(
+    provider_id: str,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+) -> ProviderOut:
+    """Re-probe an existing custom endpoint and store its full model catalogue."""
+    row = db.get(UserProvider, provider_id)
+    if not row or row.user_id != user.id:
+        raise HTTPException(status_code=404, detail="Provayder topilmadi")
+    if not row.encrypted_key:
+        raise HTTPException(status_code=400, detail="API kaliti kiritilmagan")
+    try:
+        api_key = decrypt_secret(row.encrypted_key)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail="Kalitni tiklab bo'lmadi") from exc
+    models, status = await probe_openai_models(row.base_url, api_key)
+    if status == "auth":
+        raise HTTPException(status_code=400, detail="Kalit rad etildi (401/403)")
+    if status != "ok" or not models:
+        raise HTTPException(status_code=422, detail="Endpoint /models ro'yxatini qaytarmadi")
+    row.models_json = json.dumps(models[:500])
+    if row.model not in models:
+        picked = pick_model(models, row.modality or "text") or models[0]
+        row.model = picked
+        row.modality = classify_model(picked, row.modality or "text")
+    audit(
+        db,
+        user_id=user.id,
+        action="provider.custom.refresh",
+        target=row.name,
+        detail={"models": len(models)},
     )
     db.commit()
     db.refresh(row)
