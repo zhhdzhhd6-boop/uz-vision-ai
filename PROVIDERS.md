@@ -103,3 +103,20 @@ keyin `cloudflare` provayderi "SOZLANGAN" bo'ladi.
 - `quota_records` jadvali provayder bo'yicha iste'molni saqlaydi.
 
 Joriy versiyada davriy health probe yo'q; health yozuvlari mavjud bo'lsa ko'rsatiladi.
+
+## Avtomatik provayder aniqlash
+
+URL hosti bo'yicha tizim provayderni o'zi aniqlaydi va `/models` orqali kalitni tekshiradi.
+
+`POST /api/providers/auto-connect`
+
+```json
+{ "base_url": "https://api.deepseek.com/v1", "api_key": "sk-...", "save": true }
+```
+
+- Tayyor host (Groq, Gemini, OpenRouter, Cloudflare) aniqlansa, kalit `api_credentials` ga saqlanadi.
+- Boshqa OpenAI-mos endpoint bo'lsa, `custom-<host>-<hash>` nomi bilan custom provayder qo'shiladi.
+- Cloudflare uchun `account_id` URL'dagi `/accounts/<id>/` qismidan ajratib olinadi; bo'lmasa
+  javobda `requires: ["account_id"]` qaytadi va kalit saqlanmaydi.
+- Kalit rad etilsa (401/403) hech narsa saqlanmaydi; javobda `key_valid=false` bo'ladi.
+- Kalit qiymati hech qachon javobga yoki logga chiqmaydi.

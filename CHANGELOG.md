@@ -2,6 +2,23 @@
 
 Barcha muhim o'zgarishlar shu faylda qayd etiladi. Format: Keep a Changelog.
 
+## [0.7.0] - 2026-11-30
+
+### Qo'shildi
+
+- Avtomatik provayder aniqlash: API URL va kalit kiritilganda tizim provayderni o'zi topadi.
+- `POST /api/providers/auto-connect` — URL hosti bo'yicha tayyor provayder (Groq, Gemini,
+  OpenRouter, Cloudflare) yoki generic OpenAI-mos endpoint ekanini aniqlaydi, `/models`
+  orqali kalitni tekshiradi va mos modelni tanlaydi.
+- Cloudflare Account ID'ni URL'dagi `/accounts/<id>/` qismidan avtomatik ajratib olish.
+- API kalitlar sahifasida "Tezkor ulash" bloki: "Aniqlash va ulash" va "Faqat aniqlash".
+- `backend/app/providers/detect.py` (normalizatsiya, model tasnifi, probe).
+
+### O'zgartirildi
+
+- `frontend/src/pages/Credentials.tsx`: aniqlash natijasi (provayder, model, kalit holati)
+  ko'rsatiladi va qo'lda qo'shish formasi avtomatik to'ldiriladi.
+
 ## [0.6.0] - 2026-11-28
 
 ### Qo'shildi

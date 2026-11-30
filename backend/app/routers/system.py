@@ -35,6 +35,7 @@ from ..models import (
 )
 from ..providers import ProviderRouter
 from ..providers.adapters import OpenAICompatibleAdapter
+from ..providers.detect import detect_provider
 from ..credential_store import decrypt_secret
 from ..schemas import (
     CredentialOut,
@@ -42,6 +43,8 @@ from ..schemas import (
     CredentialUpsert,
     NotificationOut,
     PolicyOut,
+    ProviderDetectIn,
+    ProviderDetectOut,
     ProviderEnabledUpdate,
     ProviderModelOut,
     ProviderOut,
@@ -262,6 +265,109 @@ async def test_custom_provider(
         ok=True,
         detail=f"Ulanish muvaffaqiyatli. Javob: {result.get('sample', '')[:120]}",
     )
+
+
+def _upsert_builtin_credential(
+    db: Session, user: User, provider: str, key_name: str, value: str, note: str
+) -> ApiCredential:
+    row = db.scalar(
+        select(ApiCredential).where(
+            ApiCredential.user_id == user.id,
+            ApiCredential.provider == provider,
+            ApiCredential.key_name == key_name,
+        )
+    )
+    if not row:
+        row = ApiCredential(user_id=user.id, provider=provider, key_name=key_name)
+        db.add(row)
+    row.encrypted_value = encrypt_secret(value)
+    row.masked_value = mask_secret(value)
+    row.note = note[:500]
+    return row
+
+
+def _upsert_custom_from_detect(
+    db: Session, user: User, result: dict, api_key: str, note: str
+) -> UserProvider:
+    row = db.scalar(
+        select(UserProvider).where(
+            UserProvider.user_id == user.id,
+            UserProvider.name == result["provider"],
+        )
+    )
+    if not row:
+        row = UserProvider(user_id=user.id, name=result["provider"])
+        db.add(row)
+    row.display_name = result["display_name"] or result["provider"]
+    row.base_url = result["base_url"]
+    row.model = result["model"]
+    row.modality = result["modality"]
+    row.encrypted_key = encrypt_secret(api_key)
+    row.enabled = True
+    row.note = note[:500]
+    return row
+
+
+@router.post("/providers/auto-connect", response_model=ProviderDetectOut)
+async def auto_connect_provider(
+    payload: ProviderDetectIn,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+) -> ProviderDetectOut:
+    """Detect the provider from a base URL + key and optionally persist it."""
+    if not settings.user_credentials_enabled:
+        raise HTTPException(status_code=403, detail="Foydalanuvchi kalitlari o'chirilgan")
+    result = await detect_provider(payload.base_url, payload.api_key, payload.modality or "text")
+
+    if not payload.save or not result["key_valid"]:
+        if not result["detail"]:
+            result["detail"] = "Kalitni tasdiqlab bo'lmadi."
+        return ProviderDetectOut(**result)
+
+    if result["kind"] == "builtin":
+        provider = result["provider"]
+        account_id = payload.account_id.strip() or result.get("account_id", "")
+        if provider == "cloudflare" and not account_id:
+            result["requires"] = ["account_id"]
+            result["saved"] = False
+            result["configured"] = False
+            return ProviderDetectOut(**result)
+        _upsert_builtin_credential(
+            db, user, provider, "api_key", payload.api_key.strip(), "avtomatik aniqlandi"
+        )
+        if provider == "cloudflare":
+            _upsert_builtin_credential(
+                db, user, provider, "account_id", account_id, "avtomatik aniqlandi"
+            )
+        audit(
+            db,
+            user_id=user.id,
+            action="provider.auto_connect",
+            target=provider,
+            detail={"kind": "builtin"},
+        )
+        db.commit()
+        result.update(saved=True, configured=True)
+        return ProviderDetectOut(**result)
+
+    if result["kind"] == "custom" and result["model"]:
+        _upsert_custom_from_detect(
+            db, user, result, payload.api_key.strip(), "avtomatik aniqlandi"
+        )
+        audit(
+            db,
+            user_id=user.id,
+            action="provider.auto_connect",
+            target=result["provider"],
+            detail={"kind": "custom", "model": result["model"]},
+        )
+        db.commit()
+        result.update(saved=True, configured=True)
+        return ProviderDetectOut(**result)
+
+    result["saved"] = False
+    result["configured"] = False
+    return ProviderDetectOut(**result)
 
 
 def _custom_provider_out(row: UserProvider) -> ProviderOut:

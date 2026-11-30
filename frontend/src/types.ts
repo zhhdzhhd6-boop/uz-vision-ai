@@ -191,6 +191,23 @@ export interface Credential {
   updated_at: string;
 }
 
+export interface ProviderDetection {
+  known: boolean;
+  provider: string;
+  display_name: string;
+  base_url: string;
+  model: string;
+  modality: string;
+  models: string[];
+  key_valid: boolean;
+  saved: boolean;
+  kind: "builtin" | "custom" | "none";
+  configured: boolean;
+  requires: string[];
+  account_id: string;
+  detail: string;
+}
+
 export interface CustomProviderInput {
   name: string;
   display_name?: string;

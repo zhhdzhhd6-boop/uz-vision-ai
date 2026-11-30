@@ -198,3 +198,28 @@ class UserProviderUpdate(BaseModel):
     api_key: str | None = Field(default=None, max_length=400)
     note: str | None = Field(default=None, max_length=500)
     enabled: bool | None = None
+
+
+class ProviderDetectIn(BaseModel):
+    base_url: str = Field(min_length=8, max_length=500)
+    api_key: str = Field(default="", max_length=400)
+    account_id: str = Field(default="", max_length=80)
+    modality: str = Field(default="text", max_length=32)
+    save: bool = True
+
+
+class ProviderDetectOut(BaseModel):
+    known: bool
+    provider: str
+    display_name: str
+    base_url: str
+    model: str
+    modality: str
+    models: list[str] = []
+    key_valid: bool
+    saved: bool
+    kind: str
+    configured: bool
+    requires: list[str] = []
+    account_id: str = ""
+    detail: str = ""

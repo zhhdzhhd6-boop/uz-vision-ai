@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { api, formatDate } from "../api";
-import type { Credential, Provider } from "../types";
+import type { Credential, Provider, ProviderDetection } from "../types";
 import { useAsync } from "../hooks";
 import { ErrorBox, Spinner } from "../components/EmptyState";
 import Icon from "../components/Icon";
@@ -55,6 +55,8 @@ export default function Credentials() {
     note: "",
     modality: "text",
   });
+  const [quick, setQuick] = useState({ base_url: "", api_key: "", account_id: "" });
+  const [detection, setDetection] = useState<ProviderDetection | null>(null);
 
   const list = credentials.data ?? [];
   const customProviders = (providers.data ?? []).filter((provider) => provider.category === "custom");
@@ -191,6 +193,41 @@ export default function Credentials() {
     }
   };
 
+  const runAutoConnect = async (save: boolean) => {
+    if (!quick.base_url.trim() || quick.api_key.trim().length < 8) {
+      setMessage({ tone: "error", text: "API URL va kamida 8 belgili API kalit kiriting." });
+      return;
+    }
+    setBusy(save ? "quick:save" : "quick:detect");
+    setMessage(null);
+    try {
+      const result = await api.autoConnectProvider({
+        base_url: quick.base_url.trim(),
+        api_key: quick.api_key.trim(),
+        account_id: quick.account_id.trim(),
+        save,
+      });
+      setDetection(result);
+      setMessage({ tone: result.key_valid ? "ok" : "error", text: result.detail });
+      setCustom((current) => ({
+        ...current,
+        name: result.kind === "custom" ? result.provider : current.name,
+        display_name: result.display_name || current.display_name,
+        base_url: result.base_url || current.base_url,
+        model: result.model || current.model,
+        modality: result.modality || current.modality,
+      }));
+      if (result.saved) {
+        setQuick({ base_url: "", api_key: "", account_id: "" });
+        reloadAll();
+      }
+    } catch (err) {
+      setMessage({ tone: "error", text: err instanceof Error ? err.message : "Aniqlab bo'lmadi" });
+    } finally {
+      setBusy(null);
+    }
+  };
+
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-end justify-between gap-3">
@@ -230,6 +267,101 @@ export default function Credentials() {
 
       {credentials.loading && <Spinner label="Kalitlar yuklanmoqda" />}
       {credentials.error && <ErrorBox message={credentials.error} retry={credentials.reload} />}
+
+      <section className="panel panel-pad">
+        <div className="flex flex-wrap items-start justify-between gap-2">
+          <div>
+            <h2 className="text-sm font-semibold text-slate-100">Tezkor ulash (avtomatik aniqlash)</h2>
+            <p className="mt-1 text-[11px] leading-relaxed text-slate-500">
+              API URL va kalitni kiriting — tizim provayderni o'zi aniqlaydi, kalitni tekshiradi va mos modelni
+              tanlaydi. Tayyor provayder (Groq, Gemini, OpenRouter, Cloudflare) bo'lsa kalit avtomatik saqlanadi;
+              boshqa OpenAI-mos endpoint bo'lsa yangi provayder sifatida qo'shiladi.
+            </p>
+          </div>
+          <span className="chip !py-0.5 text-[10px]">
+            <Icon name="spark" size={11} />
+            Avto
+          </span>
+        </div>
+
+        <div className="mt-3 grid gap-2 sm:grid-cols-2">
+          <input
+            className="input text-xs sm:col-span-2"
+            placeholder="API URL, masalan https://api.deepseek.com/v1 yoki https://api.groq.com/openai/v1"
+            value={quick.base_url}
+            onChange={(event) => setQuick((q) => ({ ...q, base_url: event.target.value }))}
+          />
+          <input
+            className="input text-xs"
+            type="password"
+            autoComplete="off"
+            placeholder="API kalit (sk-..., gsk_..., AIza...)"
+            value={quick.api_key}
+            onChange={(event) => setQuick((q) => ({ ...q, api_key: event.target.value }))}
+          />
+          <input
+            className="input text-xs"
+            placeholder="Account ID (faqat Cloudflare uchun, ixtiyoriy)"
+            value={quick.account_id}
+            onChange={(event) => setQuick((q) => ({ ...q, account_id: event.target.value }))}
+          />
+        </div>
+
+        <div className="mt-3 flex flex-wrap items-center gap-2">
+          <button
+            className="btn btn-primary !px-3 !py-1.5 text-xs"
+            onClick={() => runAutoConnect(true)}
+            disabled={busy === "quick:save" || busy === "quick:detect"}
+          >
+            <Icon name="spark" size={13} />
+            {busy === "quick:save" ? "Aniqlanmoqda va ulanmoqda..." : "Aniqlash va ulash"}
+          </button>
+          <button
+            className="btn !px-3 !py-1.5 text-xs"
+            onClick={() => runAutoConnect(false)}
+            disabled={busy === "quick:save" || busy === "quick:detect"}
+          >
+            <Icon name="refresh" size={12} />
+            {busy === "quick:detect" ? "Aniqlanmoqda..." : "Faqat aniqlash"}
+          </button>
+          <p className="text-[10px] text-slate-600">Kalit serverda shifrlanadi, brauzerga qaytarilmaydi.</p>
+        </div>
+
+        {detection && (
+          <div className="mt-3 rounded-lg border border-ink-700/60 bg-ink-900/40 px-3 py-2.5 text-[11px]">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className={`chip !py-0.5 text-[10px] ${detection.key_valid ? "!border-mint/30 text-mint" : "!border-coral/30 text-coral"}`}>
+                {detection.key_valid ? "Kalit to'g'ri" : "Kalit rad etildi"}
+              </span>
+              <span className="chip !py-0.5 text-[10px]">
+                {detection.kind === "builtin" ? "tayyor provayder" : detection.kind === "custom" ? "custom endpoint" : "aniqlanmadi"}
+              </span>
+              {detection.saved && <span className="chip !border-mint/30 !py-0.5 text-[10px] text-mint">Saqlangan</span>}
+              {detection.requires.includes("account_id") && (
+                <span className="chip !border-amber/30 !py-0.5 text-[10px] text-amber">Account ID kerak</span>
+              )}
+            </div>
+            <dl className="mt-2 grid gap-1 sm:grid-cols-2">
+              <div className="flex justify-between gap-3">
+                <dt className="text-slate-500">Provayder</dt>
+                <dd className="text-right text-slate-300">{detection.display_name || "—"}</dd>
+              </div>
+              <div className="flex justify-between gap-3">
+                <dt className="text-slate-500">Model</dt>
+                <dd className="mono truncate text-right text-slate-300">{detection.model || "—"}</dd>
+              </div>
+              <div className="flex justify-between gap-3 sm:col-span-2">
+                <dt className="text-slate-500">Base URL</dt>
+                <dd className="mono truncate text-right text-slate-300">{detection.base_url || "—"}</dd>
+              </div>
+              <div className="flex justify-between gap-3 sm:col-span-2">
+                <dt className="text-slate-500">Modelllar</dt>
+                <dd className="text-right text-slate-300">{detection.models.length} ta</dd>
+              </div>
+            </dl>
+          </div>
+        )}
+      </section>
 
       <section className="panel panel-pad">
         <div className="flex flex-wrap items-start justify-between gap-2">

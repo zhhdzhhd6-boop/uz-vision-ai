@@ -7,6 +7,7 @@ import type {
   Project,
   ProjectCard,
   Provider,
+  ProviderDetection,
   StageOutput,
   UsageSummary,
   User,
@@ -163,6 +164,18 @@ export const api = {
   deleteCredential: (id: string) => request<void>(`/credentials/${id}`, { method: "DELETE" }),
   testCredential: (provider: string) =>
     request<{ provider: string; ok: boolean; detail: string }>(`/credentials/${provider}/test`, { method: "POST" }),
+
+  autoConnectProvider: (payload: {
+    base_url: string;
+    api_key: string;
+    account_id?: string;
+    modality?: string;
+    save?: boolean;
+  }) =>
+    request<ProviderDetection>("/providers/auto-connect", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
 
   createCustomProvider: (payload: {
     name: string;
